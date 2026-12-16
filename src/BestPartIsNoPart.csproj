@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>BestPartIsNoPart</AssemblyName>
+    <RootNamespace>BestPartIsNoPart</RootNamespace>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <LangVersion>latest</LangVersion>
+
+    <KspUseCore>true</KspUseCore>
+    <KspUseUnityExtras>true</KspUseUnityExtras>
+    <KspUseHarmony>true</KspUseHarmony>
+    <KspDevVerifyOutput>true</KspDevVerifyOutput>
+  </PropertyGroup>
+</Project>

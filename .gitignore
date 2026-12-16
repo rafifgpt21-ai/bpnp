@@ -1,0 +1,21 @@
+# Build outputs
+src/bin/
+src/obj/
+*.dll
+*.pdb
+*.mdb
+*.zip
+
+# IDE & editor files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.sln.docstates
+*.cache
+
+# OS junk
+.DS_Store
+Thumbs.db
+Desktop.ini
