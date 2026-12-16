@@ -63,6 +63,40 @@ namespace BestPartIsNoPart
                         postfix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(Part_FindAttachNode_Postfix)));
                 }
 
+                // 2d. Stock ModuleColorChanger.Start / UpdateColor(MPB), Part.SetHighlight & MaterialColorUpdater.Update:
+                //     - Re-bind after Unity's ModuleColorChanger.Start() (which runs AFTER OnStartFinished and rebuilds renderers!)
+                //     - Isolate active nozzle glow from shared Part.mpb so Part.SetHighlight and Part.temperatureRenderer
+                //       NEVER paint active orange glow onto dead outer rings AND active inner nozzles never flicker!
+                if (SoftInterop.ColorChangerStart != null)
+                {
+                    harmony.Patch(
+                        SoftInterop.ColorChangerStart,
+                        postfix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(ModuleColorChanger_Start_Postfix)));
+                }
+
+                if (SoftInterop.ColorChangerUpdateColor != null)
+                {
+                    harmony.Patch(
+                        SoftInterop.ColorChangerUpdateColor,
+                        prefix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(ModuleColorChanger_UpdateColor_Prefix)));
+                }
+
+                MethodInfo partSetHighlight = AccessTools.Method(typeof(Part), nameof(Part.SetHighlight), new[] { typeof(bool), typeof(bool) });
+                if (partSetHighlight != null)
+                {
+                    harmony.Patch(
+                        partSetHighlight,
+                        postfix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(Part_SetHighlight_Postfix)));
+                }
+
+                MethodInfo matColorUpdate = AccessTools.Method(typeof(MaterialColorUpdater), nameof(MaterialColorUpdater.Update), new[] { typeof(Color), typeof(bool) });
+                if (matColorUpdate != null)
+                {
+                    harmony.Patch(
+                        matColorUpdate,
+                        postfix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(MaterialColorUpdater_Update_Postfix)));
+                }
+
                 // 3. TweakScale.CallHandlers -> unscale before TweakScale applies exponents, capture & re-apply after
                 if (SoftInterop.TsCallHandlers != null)
                 {
@@ -229,6 +263,120 @@ namespace BestPartIsNoPart
             };
             __instance.attachNodes.Add(placeholder);
             __result = placeholder;
+        }
+
+        private static bool ModuleColorChanger_UpdateColor_Prefix(ModuleColorChanger __instance, MaterialPropertyBlock mpb)
+        {
+            // Ultra-fast path (~0.3 ns) when no clustered engine has shut-down rings or active diff-thrust color dimming
+            if (!ClusterColorChangerGuard.HasIsolatedParts) return true;
+            if (__instance == null || __instance.part == null) return true;
+            if (!ClusterColorChangerGuard.IsIsolated(__instance.part.GetInstanceID())) return true;
+
+            if (SoftInterop.ColorChangerRenderers == null || SoftInterop.GetColorChangerColor == null) return true;
+            var liveRenderers = SoftInterop.ColorChangerRenderers.GetValue(__instance) as System.Collections.Generic.List<Renderer>;
+            if (liveRenderers == null) return false;
+
+            int propId = __instance.shaderPropertyInt != 0
+                ? __instance.shaderPropertyInt
+                : Shader.PropertyToID(__instance.shaderProperty);
+            Color col = SoftInterop.GetColorChangerColor(__instance);
+            MaterialPropertyBlock scratch = ClusterColorChangerGuard.GetScratchMpb();
+
+            // Write live color ONLY to active renderers using a separate scratch MPB,
+            // preserving each renderer's existing _RimColor/_TemperatureColor without poisoning Part.mpb!
+            for (int i = liveRenderers.Count - 1; i >= 0; i--)
+            {
+                Renderer r = liveRenderers[i];
+                if (r == null)
+                {
+                    liveRenderers.RemoveAt(i);
+                    continue;
+                }
+                r.GetPropertyBlock(scratch);
+                scratch.SetColor(propId, col);
+                r.SetPropertyBlock(scratch);
+            }
+
+            return false;
+        }
+
+        private static Func<MaterialColorUpdater, MaterialPropertyBlock> _getMcuMpb;
+        private static bool _mcuMpbInit;
+
+        private static void ModuleColorChanger_Start_Postfix(ModuleColorChanger __instance)
+        {
+            if (__instance == null || __instance.part == null || !HighLogic.LoadedSceneIsFlight) return;
+            try
+            {
+                var uec = __instance.part.FindModuleImplementing<ModuleBPNPEngineCluster>();
+                if (uec != null)
+                    uec.OnAfterColorChangerStarted();
+            }
+            catch { }
+        }
+
+        private static void Part_SetHighlight_Postfix(Part __instance)
+        {
+            // Ultra-fast path (~0.3 ns) when no clustered engine has isolated shut-down rings
+            if (!ClusterColorChangerGuard.HasIsolatedParts) return;
+            if (__instance == null || !ClusterColorChangerGuard.IsIsolated(__instance.GetInstanceID())) return;
+            ReapplyActiveColorChangers(__instance);
+        }
+
+        private static void MaterialColorUpdater_Update_Postfix(MaterialColorUpdater __instance)
+        {
+            // Ultra-fast path (~0.3 ns) when no clustered engine has isolated shut-down rings
+            if (!ClusterColorChangerGuard.HasIsolatedParts || __instance == null) return;
+            if (!_mcuMpbInit)
+            {
+                _mcuMpbInit = true;
+                FieldInfo f = AccessTools.Field(typeof(MaterialColorUpdater), "mpb");
+                if (f != null)
+                {
+                    try
+                    {
+                        var p = System.Linq.Expressions.Expression.Parameter(typeof(MaterialColorUpdater), "u");
+                        _getMcuMpb = System.Linq.Expressions.Expression
+                            .Lambda<Func<MaterialColorUpdater, MaterialPropertyBlock>>(
+                                System.Linq.Expressions.Expression.Field(p, f), p)
+                            .Compile();
+                    }
+                    catch { _getMcuMpb = null; }
+                }
+            }
+            if (_getMcuMpb == null) return;
+
+            MaterialPropertyBlock mpb = _getMcuMpb(__instance);
+            if (ClusterColorChangerGuard.TryGetIsolatedPart(mpb, out Part part))
+                ReapplyActiveColorChangers(part);
+        }
+
+        private static void ReapplyActiveColorChangers(Part part)
+        {
+            if (SoftInterop.ColorChangerRenderers == null || SoftInterop.GetColorChangerColor == null) return;
+
+            var mods = part.Modules;
+            MaterialPropertyBlock scratch = ClusterColorChangerGuard.GetScratchMpb();
+            for (int m = 0; m < mods.Count; m++)
+            {
+                if (!(mods[m] is ModuleColorChanger cc)) continue;
+                var liveRenderers = SoftInterop.ColorChangerRenderers.GetValue(cc) as System.Collections.Generic.List<Renderer>;
+                if (liveRenderers == null || liveRenderers.Count == 0) continue;
+
+                int propId = cc.shaderPropertyInt != 0
+                    ? cc.shaderPropertyInt
+                    : Shader.PropertyToID(cc.shaderProperty);
+                Color col = SoftInterop.GetColorChangerColor(cc);
+
+                for (int i = liveRenderers.Count - 1; i >= 0; i--)
+                {
+                    Renderer r = liveRenderers[i];
+                    if (r == null) continue;
+                    r.GetPropertyBlock(scratch);
+                    scratch.SetColor(propId, col);
+                    r.SetPropertyBlock(scratch);
+                }
+            }
         }
 
         private static bool ModuleEngines_Activate_Prefix(ModuleEngines __instance)

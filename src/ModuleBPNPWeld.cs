@@ -323,6 +323,7 @@ namespace BestPartIsNoPart
                 // Re-apply TweakScale compensation in case TweakScale ran after our OnStart
                 RepositionWeldedSlots();
                 part.CoMOffset = weldedCoMOffset;
+                BPNPTransformUtils.RefreshPartHighlighters(part);
                 if (HighLogic.LoadedSceneIsEditor)
                     ClusterAdapterState.NotifyTweakScaleMassCost(part);
             }
@@ -866,6 +867,8 @@ namespace BestPartIsNoPart
             if (part.DragCubes != null)
                 part.DragCubes.ForceUpdate(true, true, false);
 
+            BPNPTransformUtils.RefreshPartHighlighters(part);
+
             if (HighLogic.LoadedSceneIsEditor)
                 ClusterAdapterState.NotifyTweakScaleMassCost(part);
 
@@ -945,6 +948,8 @@ namespace BestPartIsNoPart
 
             if (recalculateDragCubes && part.DragCubes != null)
                 part.DragCubes.ForceUpdate(true, true, false);
+
+            BPNPTransformUtils.RefreshPartHighlighters(part);
         }
 
         private void RepositionWeldedSlots()

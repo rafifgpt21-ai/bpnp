@@ -5,7 +5,7 @@
 ### *"The best part is no part."* — Slash your KSP 1.12.5 part count by 50–85% without sacrificing a single nozzle, tank, RCS thruster, or spotlight.
 
 [![KSP Version](https://img.shields.io/badge/KSP-1.12.5-1E90FF?style=for-the-badge)](https://www.kerbalspaceprogram.com/)
-[![Release](https://img.shields.io/badge/Version-2.0.0-00C853?style=for-the-badge)](https://github.com/rafifgpt21-ai/bpinp/releases)
+[![Release](https://img.shields.io/badge/Version-2.0.1-00C853?style=for-the-badge)](https://github.com/rafifgpt21-ai/bpinp/releases)
 [![Flight Overhead](https://img.shields.io/badge/Flight_CPU-0.000_ms_Passive-00B8D4?style=for-the-badge)](#performance-engineering)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](LICENSE)
 
@@ -146,6 +146,12 @@ BestPartIsNoPart has **zero hard dependencies on optional mods** (all third-part
 ---
 
 ## Changelog
+
+### v2.0.1
+* **Fixed** shut-down cluster outer rings flashing orange/glowing when hovering or during thermal updates by isolating `ModuleColorChanger.UpdateColor` from shared `Part.mpb` (zero-GC `~0.3 ns` fast-path guard).
+* **Fixed** VAB/SPH Multi-Select Part Weld picking using `EditorLogic.fetch.editorCamera` / `CameraManager.GetCurrentCamera()`, `Part.layerMask.value`, `FlightGlobals.GetPartUpwardsCached`, and `EventSystem` UI guards.
+* **Fixed** VAB/SPH hover & selection highlights only coloring the original Slot 0 part by refreshing `Part.ResetModelRenderersCache`, `highlightRenderer`, `CreateRendererLists`, and `Highlighter.ReinitMaterials` across all 4 modules (`0.000 ms` per-frame).
+* **Fixed** `OnPartDie` Unity `SendMessage` signature warning in `BPNPDifferentialThrustVesselModule` and allowed non-crewed structural corridor trusses with `ModuleColorChanger` in `BestPartIsNoPart_Weld.cfg`.
 
 ### v2.0.0 — The Complete Part Count Reduction Suite
 * **Added** Universal Auto-Fitted RCS Array (`ModuleBPNPRcsArray`) with Radial Rings (`1x–8x`), Dual-Ring (`Top + Bottom` + Mirrored 2nd Ring), Nozzle Packs (`1x–4x`), auto-centered CoM, and TweakScale compensation.

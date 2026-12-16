@@ -562,6 +562,52 @@ namespace BestPartIsNoPart
             }
         }
 
+        /// <summary>
+        /// Refreshes KSP's cached renderer lists, Highlighter materials, and MaterialColorUpdater
+        /// after adding or removing cloned/welded meshes under part/model so ALL clones highlight
+        /// uniformly in VAB/SPH (green/cyan/yellow/red) with 0.000 ms per-frame cost.
+        /// </summary>
+        public static void RefreshPartHighlighters(Part part)
+        {
+            if (part == null) return;
+            SoftInterop.EnsureInitialized();
+
+            try
+            {
+                bool wasActive = part.HighlightActive;
+                Color prevColor = part.highlightColor;
+                Part.HighlightType prevType = part.highlightType;
+
+                part.ResetModelRenderersCache();
+
+                if (SoftInterop.PartRendererListsCreated != null)
+                    SoftInterop.PartRendererListsCreated.SetValue(part, false);
+
+                if (SoftInterop.PartHighlightRenderer != null &&
+                    SoftInterop.PartHighlightRenderer.GetValue(part) is List<Renderer> hr)
+                {
+                    hr.Clear();
+                }
+
+                if (SoftInterop.PartCreateRendererLists != null)
+                    SoftInterop.PartCreateRendererLists.Invoke(part, null);
+
+                part.RefreshHighlighter();
+                part.ResetMPB();
+
+                if (wasActive || prevType == Part.HighlightType.AlwaysOn)
+                {
+                    part.SetHighlightType(prevType);
+                    part.SetHighlightColor(prevColor);
+                    part.SetHighlight(true, false);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[BestPartIsNoPart] RefreshPartHighlighters warning: " + ex.Message);
+            }
+        }
+
         #region Visual Diff Capture & Replay (B9PartSwitch + ModulePartVariants)
 
         public static void CaptureVisualDiff(Part part, ConfigNode dst)

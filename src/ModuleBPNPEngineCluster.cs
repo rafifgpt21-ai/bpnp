@@ -443,6 +443,7 @@ namespace BestPartIsNoPart
                     _adapters.BindColorChangers(part, _slotRoots, _slotActive);
                     _adapters.BindWaterfallEffects(part, _slotRoots, _slotActive, optimizeLights);
                     _adapters.ApplyStockParticleRingVisibility(_slotRoots, _slotActive);
+                    BPNPTransformUtils.RefreshPartHighlighters(part);
                 }
 
                 _adapters.ApplyActiveScaling(_slotActive, TotalEngineCount, _activeEngineCount);
@@ -500,6 +501,8 @@ namespace BestPartIsNoPart
 
         private void OnDestroy()
         {
+            if (part != null)
+                ClusterColorChangerGuard.SetIsolated(part, false);
             _adapters.RestoreSuppressedConstraintModules();
             var engines = _adapters.Engines;
             if (engines != null)
@@ -593,13 +596,13 @@ namespace BestPartIsNoPart
         internal void ApplyDiffVisualFeedback(float[] slotFactors, int slotCount)
         {
             _adapters.ApplyWaterfallPlumeModulation(slotFactors, _slotActive, slotCount);
-            _adapters.ApplyColorChangerDiffModulation(slotFactors, _slotActive, slotCount);
+            _adapters.ApplyColorChangerDiffModulation(part, slotFactors, _slotActive, slotCount);
         }
 
         internal void ResetDiffVisualFeedback()
         {
             _adapters.ResetWaterfallPlumeModulation(_slotActive);
-            _adapters.ResetColorChangerDiffModulation(_slotActive);
+            _adapters.ResetColorChangerDiffModulation(part, _slotActive);
         }
 
         private void NotifyVesselDiffThrustChanged()
@@ -770,6 +773,12 @@ namespace BestPartIsNoPart
             _adapters.BindWaterfallEffects(part, _slotRoots, _slotActive, optimizeLights);
         }
 
+        internal void OnAfterColorChangerStarted()
+        {
+            if (!_started || TotalEngineCount <= 1 || _slotRoots == null || _slotRoots.Length <= 1) return;
+            _adapters.BindColorChangers(part, _slotRoots, _slotActive);
+        }
+
         internal bool CanActivateEngine()
         {
             return TotalEngineCount <= 1 || _activeEngineCount > 0;
@@ -923,6 +932,8 @@ namespace BestPartIsNoPart
             if (recalculateDragCubes && part.DragCubes != null)
                 part.DragCubes.ForceUpdate(true, true, false);
 
+            BPNPTransformUtils.RefreshPartHighlighters(part);
+
             if (HighLogic.LoadedSceneIsEditor)
             {
                 ClusterAdapterState.NotifyTweakScaleMassCost(part);
@@ -955,7 +966,7 @@ namespace BestPartIsNoPart
             if (HighLogic.LoadedSceneIsFlight)
             {
                 _adapters.ApplyWaterfallRingVisibilityAndLights(TotalEngineCount, _slotActive, optimizeLights);
-                _adapters.ApplyColorChangerRingStates(_slotActive);
+                _adapters.ApplyColorChangerRingStates(part, _slotActive);
                 _adapters.ApplyStockParticleRingVisibility(_slotRoots, _slotActive);
 
                 // If user disabled every single ring while burning, shut down engines cleanly

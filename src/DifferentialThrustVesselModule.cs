@@ -59,7 +59,7 @@ namespace BestPartIsNoPart
         {
             base.OnStart();
             GameEvents.onVesselWasModified.Add(OnVesselModified);
-            GameEvents.onPartDie.Add(OnPartDie);
+            GameEvents.onPartDie.Add(HandlePartDie);
             _topologyDirty = true;
             RebuildTopologyIfNeeded();
         }
@@ -81,7 +81,7 @@ namespace BestPartIsNoPart
         private void OnDestroy()
         {
             GameEvents.onVesselWasModified.Remove(OnVesselModified);
-            GameEvents.onPartDie.Remove(OnPartDie);
+            GameEvents.onPartDie.Remove(HandlePartDie);
             ClearAllRegistryEntries();
         }
 
@@ -94,7 +94,7 @@ namespace BestPartIsNoPart
             }
         }
 
-        private void OnPartDie(Part p)
+        private void HandlePartDie(Part p)
         {
             if (p != null && p.vessel == vessel)
             {

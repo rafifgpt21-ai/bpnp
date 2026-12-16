@@ -195,6 +195,7 @@ namespace BestPartIsNoPart
                 // Ensure RCS & Waterfall bound all cloned thrusterTransforms cleanly
                 BPNPTransformUtils.RefreshRcsModules(part, reinitWaterfallIfFlight: HighLogic.LoadedSceneIsFlight);
                 _scaler.ApplyScaling(part, TotalBlockCount, ref appliedResourceFactor);
+                BPNPTransformUtils.RefreshPartHighlighters(part);
                 if (HighLogic.LoadedSceneIsEditor)
                     ClusterAdapterState.NotifyTweakScaleMassCost(part);
             }
@@ -366,6 +367,8 @@ namespace BestPartIsNoPart
 
             if (recalculateDragCubes && part.DragCubes != null)
                 part.DragCubes.ForceUpdate(true, true, false);
+
+            BPNPTransformUtils.RefreshPartHighlighters(part);
 
             if (HighLogic.LoadedSceneIsEditor)
                 ClusterAdapterState.NotifyTweakScaleMassCost(part);

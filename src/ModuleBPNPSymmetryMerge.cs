@@ -196,6 +196,7 @@ namespace BestPartIsNoPart
                 }
 
                 _passiveScaler.ApplyScaling(part, mergedCount, ref appliedResourceFactor);
+                BPNPTransformUtils.RefreshPartHighlighters(part);
 
                 if (HighLogic.LoadedSceneIsEditor)
                     ClusterAdapterState.NotifyTweakScaleMassCost(part);
@@ -716,6 +717,8 @@ namespace BestPartIsNoPart
 
             if (recalculateDragCubes && part.DragCubes != null)
                 part.DragCubes.ForceUpdate(true, true, false);
+
+            BPNPTransformUtils.RefreshPartHighlighters(part);
 
             if (HighLogic.LoadedSceneIsEditor)
                 ClusterAdapterState.NotifyTweakScaleMassCost(part);

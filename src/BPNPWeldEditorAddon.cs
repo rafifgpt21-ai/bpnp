@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using KSP.UI.Screens;
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 namespace BestPartIsNoPart
 {
@@ -218,8 +219,9 @@ namespace BestPartIsNoPart
 
             UpdateInputLocks(mouseOverHud);
 
-            // Disable picking while user is dragging a part or mouse is over our HUD
-            bool canPick = _pickMode && !mouseOverHud && EditorLogic.SelectedPart == null;
+            // Disable picking while user is dragging a part, mouse is over our HUD, or over a stock KSP uGUI panel
+            bool pointerOverKspUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            bool canPick = _pickMode && !mouseOverHud && !pointerOverKspUi && EditorLogic.SelectedPart == null;
             if (!canPick)
             {
                 SetHoveredPart(null);
@@ -280,30 +282,47 @@ namespace BestPartIsNoPart
 
         private Part RaycastShipPart()
         {
-            Camera cam = Camera.main;
-            if (cam == null || EditorLogic.fetch == null || EditorLogic.fetch.ship == null) return null;
-
-            Ray ray = cam.ScreenPointToRay(Input.mousePosition);
-            int hitCount = Physics.RaycastNonAlloc(ray, _rayHits, 300f, ~0, QueryTriggerInteraction.Ignore);
-            if (hitCount <= 0) return null;
-
-            Part best = null;
-            float bestDist = float.MaxValue;
+            if (EditorLogic.fetch == null || EditorLogic.fetch.ship == null) return null;
             var shipParts = EditorLogic.fetch.ship.Parts;
+            if (shipParts == null || shipParts.Count == 0) return null;
 
-            for (int i = 0; i < hitCount; i++)
+            // KSP VAB/SPH uses EditorLogic.fetch.editorCamera / CameraManager.GetCurrentCamera() (NOT Camera.main!)
+            Camera cam = EditorLogic.fetch.editorCamera != null
+                ? EditorLogic.fetch.editorCamera
+                : CameraManager.GetCurrentCamera();
+            if (cam == null) cam = Camera.main;
+
+            if (cam != null)
             {
-                RaycastHit h = _rayHits[i];
-                if (h.collider == null || h.distance >= bestDist) continue;
-                Part p = h.collider.GetComponentInParent<Part>();
-                if (p == null) continue;
-                if (!shipParts.Contains(p)) continue;
+                Ray ray = cam.ScreenPointToRay(Input.mousePosition);
+                int mask = Part.layerMask.value;
+                if (mask == 0) mask = LayerUtil.DefaultEquivalent;
 
-                bestDist = h.distance;
-                best = p;
+                int hitCount = Physics.RaycastNonAlloc(ray, _rayHits, 1000f, mask, QueryTriggerInteraction.Ignore);
+                Part best = null;
+                float bestDist = float.MaxValue;
+
+                for (int i = 0; i < hitCount; i++)
+                {
+                    RaycastHit h = _rayHits[i];
+                    if (h.collider == null || h.distance >= bestDist) continue;
+                    Part p = FlightGlobals.GetPartUpwardsCached(h.collider.gameObject);
+                    if (p == null) p = h.collider.GetComponentInParent<Part>();
+                    if (p == null || !shipParts.Contains(p)) continue;
+
+                    bestDist = h.distance;
+                    best = p;
+                }
+
+                if (best != null) return best;
             }
 
-            return best;
+            // Secondary fallback: KSP's own Mouse.HoveredPart
+            Part hovered = Mouse.HoveredPart;
+            if (hovered != null && shipParts.Contains(hovered))
+                return hovered;
+
+            return null;
         }
 
         private void SetHoveredPart(Part p)
@@ -858,8 +877,13 @@ namespace BestPartIsNoPart
 
             GUILayout.Label(_validationMsg, _selectionValid ? _statusOkStyle : _statusWarnStyle);
 
-            if (_hoveredPart != null && !_hoverEligible && !string.IsNullOrEmpty(_hoverReason))
-                GUILayout.Label($"Hover: {_hoverReason}", _statusWarnStyle);
+            if (_hoveredPart != null && _hoveredPart.partInfo != null)
+            {
+                if (_hoverEligible)
+                    GUILayout.Label($"Hover: {_hoveredPart.partInfo.title} (Click to toggle)", _statusOkStyle);
+                else if (!string.IsNullOrEmpty(_hoverReason))
+                    GUILayout.Label($"Hover: {_hoveredPart.partInfo.title} — {_hoverReason}", _statusWarnStyle);
+            }
 
             GUILayout.Space(6f);
 

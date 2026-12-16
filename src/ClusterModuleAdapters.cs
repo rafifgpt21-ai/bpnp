@@ -81,6 +81,7 @@ namespace BestPartIsNoPart
 
         // Stock private/internal helpers
         public static MethodInfo ColorChangerStart;
+        public static MethodInfo ColorChangerUpdateColor;
         public static FieldInfo ColorChangerRenderers;
         public static Func<ModuleColorChanger, Color> GetColorChangerColor;
         public static MethodInfo PartVariantsRefresh;
@@ -89,6 +90,9 @@ namespace BestPartIsNoPart
         public static FieldInfo LightMeshRendererField;
         public static FieldInfo LightFlareRendererField;
         public static FieldInfo LightBrightnessLevelsField;
+        public static FieldInfo PartRendererListsCreated;
+        public static FieldInfo PartHighlightRenderer;
+        public static MethodInfo PartCreateRendererLists;
 
         public static void EnsureInitialized()
         {
@@ -206,6 +210,7 @@ namespace BestPartIsNoPart
 
             // Stock helpers
             ColorChangerStart = typeof(ModuleColorChanger).GetMethod("Start", any);
+            ColorChangerUpdateColor = typeof(ModuleColorChanger).GetMethod("UpdateColor", any, null, new[] { typeof(MaterialPropertyBlock) }, null);
             ColorChangerRenderers = typeof(ModuleColorChanger).GetField("renderers", any);
             FieldInfo ccColorField = typeof(ModuleColorChanger).GetField("color", any);
             if (ccColorField != null)
@@ -226,6 +231,61 @@ namespace BestPartIsNoPart
             LightMeshRendererField = typeof(ModuleLight).GetField("lightMeshRenderer", any);
             LightFlareRendererField = typeof(ModuleLight).GetField("flareRenderer", any);
             LightBrightnessLevelsField = typeof(ModuleLight).GetField("brightnessLevels", any);
+            PartRendererListsCreated = typeof(Part).GetField("rendererlistscreated", any);
+            PartHighlightRenderer = typeof(Part).GetField("highlightRenderer", any);
+            PartCreateRendererLists = typeof(Part).GetMethod("CreateRendererLists", any);
+        }
+    }
+
+    /// <summary>
+    /// Zero-GC O(1) registry of clustered engine parts whose shut-down rings or diff-throttled nozzles
+    /// must NOT have their ModuleColorChanger _EmissiveColor/_TintColor leaked onto Part.mpb
+    /// (preventing Part.SetHighlight and Part.temperatureRenderer from lighting up dead outer nozzles!).
+    /// </summary>
+    internal static class ClusterColorChangerGuard
+    {
+        public static bool HasIsolatedParts;
+        private static readonly HashSet<int> IsolatedPartIds = new HashSet<int>();
+        private static readonly Dictionary<MaterialPropertyBlock, Part> IsolatedMpbToPart = new Dictionary<MaterialPropertyBlock, Part>(4);
+        private static MaterialPropertyBlock _isolatedMpb;
+
+        public static void SetIsolated(Part part, bool isolated)
+        {
+            if (part == null) return;
+            int id = part.GetInstanceID();
+            if (isolated)
+            {
+                IsolatedPartIds.Add(id);
+                IsolatedMpbToPart[part.mpb] = part;
+            }
+            else
+            {
+                IsolatedPartIds.Remove(id);
+                IsolatedMpbToPart.Remove(part.mpb);
+            }
+
+            HasIsolatedParts = IsolatedPartIds.Count > 0;
+        }
+
+        public static bool IsIsolated(int partInstanceId)
+        {
+            return HasIsolatedParts && IsolatedPartIds.Contains(partInstanceId);
+        }
+
+        public static bool TryGetIsolatedPart(MaterialPropertyBlock mpb, out Part part)
+        {
+            if (!HasIsolatedParts || mpb == null)
+            {
+                part = null;
+                return false;
+            }
+            return IsolatedMpbToPart.TryGetValue(mpb, out part) && part != null;
+        }
+
+        public static MaterialPropertyBlock GetScratchMpb()
+        {
+            if (_isolatedMpb == null) _isolatedMpb = new MaterialPropertyBlock();
+            return _isolatedMpb;
         }
     }
 
@@ -1555,17 +1615,34 @@ namespace BestPartIsNoPart
             }
 
             ColorChangers = list.ToArray();
-            ApplyColorChangerRingStates(slotActive);
+            ApplyColorChangerRingStates(part, slotActive);
         }
 
         /// <summary>
         /// Filters ModuleColorChanger.renderers so shut-down ring slots are excluded and immediately
-        /// cleared to ZeroColor via MaterialPropertyBlock (0 ms per frame in Flight!).
+        /// cleared to ZeroColor via MaterialPropertyBlock, while isolating Part.mpb so Part.SetHighlight
+        /// and Part.temperatureRenderer never stamp active nozzle glow onto dead outer rings (0 ms per frame!).
         /// </summary>
-        public void ApplyColorChangerRingStates(bool[] slotActive)
+        public void ApplyColorChangerRingStates(Part part, bool[] slotActive)
         {
-            if (ColorChangers.Length == 0) return;
+            if (ColorChangers.Length == 0)
+            {
+                if (part != null) ClusterColorChangerGuard.SetIsolated(part, false);
+                return;
+            }
             if (_sharedMpb == null) _sharedMpb = new MaterialPropertyBlock();
+
+            bool anySlotDisabled = false;
+            if (slotActive != null)
+            {
+                for (int i = 0; i < slotActive.Length; i++)
+                {
+                    if (!slotActive[i]) { anySlotDisabled = true; break; }
+                }
+            }
+
+            if (part != null)
+                ClusterColorChangerGuard.SetIsolated(part, anySlotDisabled);
 
             for (int c = 0; c < ColorChangers.Length; c++)
             {
@@ -1578,6 +1655,11 @@ namespace BestPartIsNoPart
                     : Shader.PropertyToID(b.Module.shaderProperty);
                 Color zero = b.ZeroColor;
                 b.LastFullLuma = -1f;
+
+                // Scrub this shaderProperty on shared Part.mpb whenever any ring is disabled so
+                // Part.SetHighlight and Part.temperatureRenderer NEVER re-paint dead nozzles orange!
+                if (anySlotDisabled && part != null)
+                    part.mpb.SetColor(propId, zero);
 
                 for (int r = 0; r < b.AllRenderers.Length; r++)
                 {
@@ -1605,12 +1687,15 @@ namespace BestPartIsNoPart
         /// <summary>
         /// Modulates fast throttle-glow renderers (e.g. EngineCore inside CryoEngines/ReStock nozzles)
         /// per slot during Differential Thrust Steering so throttled-down nozzles visibly dim/extinguish.
-        /// Only touches MaterialPropertyBlock when a slot's throttle factor changes by &gt; 0.04.
+        /// Isolates Part.mpb and only touches MaterialPropertyBlock when a slot's throttle factor changes by &gt; 0.04.
         /// </summary>
-        public void ApplyColorChangerDiffModulation(float[] slotFactors, bool[] slotActive, int slotCount)
+        public void ApplyColorChangerDiffModulation(Part part, float[] slotFactors, bool[] slotActive, int slotCount)
         {
             if (ColorChangers.Length == 0 || slotFactors == null) return;
             if (_sharedMpb == null) _sharedMpb = new MaterialPropertyBlock();
+
+            if (part != null)
+                ClusterColorChangerGuard.SetIsolated(part, true);
 
             for (int c = 0; c < ColorChangers.Length; c++)
             {
@@ -1626,6 +1711,9 @@ namespace BestPartIsNoPart
                 float fullLuma = fullColor.r + fullColor.g + fullColor.b;
                 bool lumaChanged = Mathf.Abs(b.LastFullLuma - fullLuma) > 0.04f;
                 if (lumaChanged) b.LastFullLuma = fullLuma;
+
+                if (part != null)
+                    part.mpb.SetColor(propId, b.ZeroColor);
 
                 b.LiveRenderersList.Clear();
 
@@ -1666,10 +1754,10 @@ namespace BestPartIsNoPart
             }
         }
 
-        public void ResetColorChangerDiffModulation(bool[] slotActive)
+        public void ResetColorChangerDiffModulation(Part part, bool[] slotActive)
         {
             if (ColorChangers.Length == 0) return;
-            ApplyColorChangerRingStates(slotActive);
+            ApplyColorChangerRingStates(part, slotActive);
         }
 
         /// <summary>
