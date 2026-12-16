@@ -6,7 +6,7 @@ These instructions apply specifically to the **BestPartIsNoPart** KSP 1.12.5 mod
 
 - **Canonical Git Remote (`origin`):** `https://github.com/rafifgpt21-ai/bpinp.git`
 - **Default Branch:** `main`
-- **ALWAYS push after changes:** Whenever you complete code edits, bug fixes, patch updates, documentation changes, or version bumps in `BestPartIsNoPart`, you MUST:
+- **ALWAYS auto-commit & push without being asked:** Whenever you complete code edits, bug fixes, patch updates, documentation changes, or version bumps in `BestPartIsNoPart`, you MUST automatically (without waiting for the user to ask):
   1. Verify the Release build compiles cleanly with `0 Warning(s), 0 Error(s)` and passes `Mono.Cecil` PE verification.
   2. Stage and commit all relevant changes with a clear, concise commit message.
   3. Push to `origin main` (`git push origin main`) and confirm the push succeeded.
