@@ -440,7 +440,7 @@ namespace BestPartIsNoPart
                     ClusterGeometryBuilder.SyncAllClonesFromSlotZero(_slotRoots);
                     _adapters.ApplyShroudState(part, modelRoot, _shroudNames, suppress: true);
                     _adapters.RebuildPerCloneAnimatorsAndConstraints(part, _slotRoots);
-                    _adapters.BindColorChangers(part, _slotRoots, _slotActive);
+                    _adapters.BindColorChangers(part, _slotRoots, _layoutSlots, _slotActive);
                     _adapters.BindWaterfallEffects(part, _slotRoots, _slotActive, optimizeLights);
                     _adapters.ApplyStockParticleRingVisibility(_slotRoots, _slotActive);
                     BPNPTransformUtils.RefreshPartHighlighters(part);
@@ -478,7 +478,7 @@ namespace BestPartIsNoPart
 
         private void LateUpdate()
         {
-            // Only active when TotalEngineCount > 1 AND engine actually has per-clone constraints or throttle animations.
+            // Only active when TotalEngineCount > 1 AND engine has per-clone constraints, throttle anims, or active ring glow cooldown/warmup.
             if (!_started || TotalEngineCount <= 1)
             {
                 enabled = false;
@@ -486,6 +486,13 @@ namespace BestPartIsNoPart
             }
 
             _adapters.TickConstraintsAndMirrors(part.transform, _slotActive);
+
+            if (_adapters.HasActiveRingGlowFade)
+            {
+                _adapters.TickRingGlowFades(part, _layoutSlots, _slotActive, Time.deltaTime);
+                if (!_adapters.NeedsPerFrameUpdate)
+                    enabled = false;
+            }
         }
 
         public override void OnWasCopied(PartModule copyPartModule, bool asSymCounterpart)
@@ -602,7 +609,13 @@ namespace BestPartIsNoPart
         internal void ResetDiffVisualFeedback()
         {
             _adapters.ResetWaterfallPlumeModulation(_slotActive);
-            _adapters.ResetColorChangerDiffModulation(part, _slotActive);
+            _adapters.ResetColorChangerDiffModulation(part, _layoutSlots, _slotActive);
+            UpdateMonoBehaviourEnabledState();
+        }
+
+        internal void ReapplyColorChangerStatesAfterPartMpb()
+        {
+            _adapters.ReapplyColorChangerStatesAfterPartMpb(part);
         }
 
         private void NotifyVesselDiffThrustChanged()
@@ -776,7 +789,8 @@ namespace BestPartIsNoPart
         internal void OnAfterColorChangerStarted()
         {
             if (!_started || TotalEngineCount <= 1 || _slotRoots == null || _slotRoots.Length <= 1) return;
-            _adapters.BindColorChangers(part, _slotRoots, _slotActive);
+            _adapters.BindColorChangers(part, _slotRoots, _layoutSlots, _slotActive);
+            UpdateMonoBehaviourEnabledState();
         }
 
         internal bool CanActivateEngine()
@@ -966,8 +980,9 @@ namespace BestPartIsNoPart
             if (HighLogic.LoadedSceneIsFlight)
             {
                 _adapters.ApplyWaterfallRingVisibilityAndLights(TotalEngineCount, _slotActive, optimizeLights);
-                _adapters.ApplyColorChangerRingStates(part, _slotActive);
+                _adapters.ApplyColorChangerRingStates(part, _layoutSlots, _slotActive, immediate: false);
                 _adapters.ApplyStockParticleRingVisibility(_slotRoots, _slotActive);
+                UpdateMonoBehaviourEnabledState();
 
                 // If user disabled every single ring while burning, shut down engines cleanly
                 if (_activeEngineCount == 0)

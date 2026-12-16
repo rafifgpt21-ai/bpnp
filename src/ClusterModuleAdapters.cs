@@ -331,10 +331,16 @@ namespace BestPartIsNoPart
         public List<Renderer> LiveRenderersList;
         public Renderer[] AllRenderers;
         public int[] RendererSlotIndex;
+        public int[] RendererGroupIndex; // 0 = Center, 1 = Inner, 2 = Outer
         public float[] LastAppliedFactor;
+        public float[] RingState;        // Current thermal/glow state [0..1] per ring group (0..2)
+        public float[] RingLastPainted;  // Last painted state per ring group (dirty threshold)
+        public float[] RingTarget;       // Target state per ring group (0 when ring off, liveScalar when ring on)
         public float LastFullLuma;
+        public float FadeRate;           // Units/sec for ring cooldown & warmup
         public Color ZeroColor;
         public bool IsFastThrottleGlow;
+        public bool IsGroupManaged;      // True when any ring differs from live ModuleColorChanger state
     }
 
     internal sealed class EngineBaseline
@@ -393,7 +399,8 @@ namespace BestPartIsNoPart
         private int _externalChangeDepth;
 
         public bool IsInExternalChange => _externalChangeDepth > 0;
-        public bool NeedsPerFrameUpdate => Constraints.Length > 0 || ThrottleMirrors.Length > 0;
+        public bool HasActiveRingGlowFade { get; private set; }
+        public bool NeedsPerFrameUpdate => Constraints.Length > 0 || ThrottleMirrors.Length > 0 || HasActiveRingGlowFade;
 
         /// <summary>
         /// Copies exact 1-engine baselines directly from a source part during Alt-Click / symmetry duplication,
@@ -1545,13 +1552,14 @@ namespace BestPartIsNoPart
         }
 
         /// <summary>
-        /// Captures each ModuleColorChanger's renderer list mapped by slot index so shut-down rings
-        /// (and 0%-throttled differential-thrust nozzles) cleanly turn off nozzle/chamber emissive glow
-        /// with ZERO per-frame CPU overhead.
+        /// Captures each ModuleColorChanger's renderer list mapped by slot &amp; ring group so shut-down rings
+        /// smoothly cool down (and re-ignited rings smoothly warm back up) using the engine's exact color curves,
+        /// while isolating Part.mpb and auto-sleeping to 0.000 ms CPU once transitions finish!
         /// </summary>
-        public void BindColorChangers(Part part, Transform[] slotRoots, bool[] slotActive)
+        public void BindColorChangers(Part part, Transform[] slotRoots, ClusterSlot[] layoutSlots, bool[] slotActive)
         {
             ColorChangers = Array.Empty<ColorChangerBinding>();
+            HasActiveRingGlowFade = false;
             if (part == null || slotRoots == null || slotRoots.Length <= 1) return;
             SoftInterop.EnsureInitialized();
             if (SoftInterop.ColorChangerRenderers == null) return;
@@ -1571,36 +1579,46 @@ namespace BestPartIsNoPart
                 int rCount = liveList.Count;
                 var allRenderers = new Renderer[rCount];
                 var slotIds = new int[rCount];
+                var groupIds = new int[rCount];
                 var lastFactors = new float[rCount];
 
                 for (int r = 0; r < rCount; r++)
                 {
                     Renderer rend = liveList[r];
                     allRenderers[r] = rend;
-                    slotIds[r] = rend != null ? ResolveSlotIndex(rend.transform, slotRoots) : -1;
+                    int sIdx = rend != null ? ResolveSlotIndex(rend.transform, slotRoots) : -1;
+                    slotIds[r] = sIdx;
+                    groupIds[r] = (layoutSlots != null && sIdx >= 0 && sIdx < layoutSlots.Length)
+                        ? (int)layoutSlots[sIdx].Group
+                        : 0;
                     lastFactors[r] = 1f;
                 }
 
-                // Compute exact "off" color from curves at t = 0
-                Color zeroCol;
-                if (cc.alphaOnly)
-                {
-                    zeroCol = new Color(cc.redColor, cc.greenColor, cc.blueColor,
-                        cc.alphaCurve != null ? cc.alphaCurve.Evaluate(0f) : 0f);
-                }
-                else
-                {
-                    zeroCol = new Color(
-                        cc.redCurve != null ? cc.redCurve.Evaluate(0f) : 0f,
-                        cc.greenCurve != null ? cc.greenCurve.Evaluate(0f) : 0f,
-                        cc.blueCurve != null ? cc.blueCurve.Evaluate(0f) : 0f,
-                        cc.alphaCurve != null ? cc.alphaCurve.Evaluate(0f) : 0f);
-                }
-
+                Color zeroCol = EvaluateColorChangerAt(cc, 0f);
                 bool isFastThrottle =
-                    cc.animRate >= 0.25f ||
+                    !cc.useRate ||
+                    cc.animRate >= 0.5f ||
                     (cc.includedRenderers != null && cc.includedRenderers.Count > 0) ||
                     (!string.IsNullOrEmpty(cc.moduleID) && cc.moduleID.IndexOf("throttle", StringComparison.OrdinalIgnoreCase) >= 0);
+
+                // Smooth physical fade speed:
+                // - Fast combustion chamber glow (EngineCore / useRate=false): swift 0.25s tail-off (4.0/s)
+                // - Slow metallic nozzle bell heat (_EmissiveColor): matches engine's own thermal inertia (clamped >= 0.06/s so cooldown is visible & smooth ~8-16s)
+                float fadeRate = isFastThrottle
+                    ? 4.0f
+                    : Mathf.Clamp(cc.animRate > 0.001f ? cc.animRate * 2.0f : 0.12f, 0.06f, 0.45f);
+
+                float initLive = ReadColorChangerLiveScalar(cc);
+                var ringState = new float[3];
+                var ringLast = new float[3];
+                var ringTarget = new float[3];
+                for (int g = 0; g < 3; g++)
+                {
+                    bool gOn = IsGroupActive(layoutSlots, slotActive, g);
+                    ringState[g] = gOn ? initLive : 0f;
+                    ringTarget[g] = ringState[g];
+                    ringLast[g] = -1f;
+                }
 
                 list.Add(new ColorChangerBinding
                 {
@@ -1608,25 +1626,78 @@ namespace BestPartIsNoPart
                     LiveRenderersList = liveList,
                     AllRenderers = allRenderers,
                     RendererSlotIndex = slotIds,
+                    RendererGroupIndex = groupIds,
                     LastAppliedFactor = lastFactors,
+                    RingState = ringState,
+                    RingLastPainted = ringLast,
+                    RingTarget = ringTarget,
+                    FadeRate = fadeRate,
                     ZeroColor = zeroCol,
                     IsFastThrottleGlow = isFastThrottle
                 });
             }
 
             ColorChangers = list.ToArray();
-            ApplyColorChangerRingStates(part, slotActive);
+            ApplyColorChangerRingStates(part, layoutSlots, slotActive, immediate: true);
+        }
+
+        private static bool IsGroupActive(ClusterSlot[] layoutSlots, bool[] slotActive, int groupIdx)
+        {
+            if (layoutSlots == null || slotActive == null) return true;
+            int len = Mathf.Min(layoutSlots.Length, slotActive.Length);
+            for (int i = 0; i < len; i++)
+            {
+                if ((int)layoutSlots[i].Group == groupIdx)
+                    return slotActive[i];
+            }
+            return true;
+        }
+
+        private static float ReadColorChangerLiveScalar(ModuleColorChanger cc)
+        {
+            if (cc == null) return 0f;
+            if (cc.useRate)
+                return Mathf.Clamp01(cc.CurrentRateState);
+
+            // For non-rate throttle glow (e.g. CryoEngines throttleColor), derive scalar from current live color
+            if (SoftInterop.GetColorChangerColor != null)
+            {
+                Color live = SoftInterop.GetColorChangerColor(cc);
+                float maxCh = Mathf.Max(live.r, Mathf.Max(live.g, live.b));
+                if (cc.alphaOnly) maxCh = live.a;
+                return Mathf.Clamp01(maxCh);
+            }
+            return cc.GetScalar;
+        }
+
+        private static Color EvaluateColorChangerAt(ModuleColorChanger cc, float t)
+        {
+            t = Mathf.Clamp01(t);
+            if (cc.alphaOnly)
+            {
+                return new Color(
+                    cc.redColor,
+                    cc.greenColor,
+                    cc.blueColor,
+                    cc.alphaCurve != null ? cc.alphaCurve.Evaluate(t) : t);
+            }
+            return new Color(
+                cc.redCurve != null ? cc.redCurve.Evaluate(t) : t,
+                cc.greenCurve != null ? cc.greenCurve.Evaluate(t) : t,
+                cc.blueCurve != null ? cc.blueCurve.Evaluate(t) : t,
+                cc.alphaCurve != null ? cc.alphaCurve.Evaluate(t) : t);
         }
 
         /// <summary>
-        /// Filters ModuleColorChanger.renderers so shut-down ring slots are excluded and immediately
-        /// cleared to ZeroColor via MaterialPropertyBlock, while isolating Part.mpb so Part.SetHighlight
-        /// and Part.temperatureRenderer never stamp active nozzle glow onto dead outer rings (0 ms per frame!).
+        /// Updates per-ring target glow states when rings are toggled.
+        /// When immediate == false (normal Flight toggle), shut-down rings retain their current heat and
+        /// smoothly cool down to 0, while re-ignited rings smoothly warm up from their current heat!
         /// </summary>
-        public void ApplyColorChangerRingStates(Part part, bool[] slotActive)
+        public void ApplyColorChangerRingStates(Part part, ClusterSlot[] layoutSlots, bool[] slotActive, bool immediate = false)
         {
             if (ColorChangers.Length == 0)
             {
+                HasActiveRingGlowFade = false;
                 if (part != null) ClusterColorChangerGuard.SetIsolated(part, false);
                 return;
             }
@@ -1641,45 +1712,257 @@ namespace BestPartIsNoPart
                 }
             }
 
-            if (part != null)
-                ClusterColorChangerGuard.SetIsolated(part, anySlotDisabled);
+            bool anyFading = false;
 
             for (int c = 0; c < ColorChangers.Length; c++)
             {
                 ColorChangerBinding b = ColorChangers[c];
                 if (b.Module == null || b.LiveRenderersList == null) continue;
 
-                b.LiveRenderersList.Clear();
+                float liveScalar = ReadColorChangerLiveScalar(b.Module);
                 int propId = b.Module.shaderPropertyInt != 0
                     ? b.Module.shaderPropertyInt
                     : Shader.PropertyToID(b.Module.shaderProperty);
-                Color zero = b.ZeroColor;
                 b.LastFullLuma = -1f;
 
-                // Scrub this shaderProperty on shared Part.mpb whenever any ring is disabled so
-                // Part.SetHighlight and Part.temperatureRenderer NEVER re-paint dead nozzles orange!
-                if (anySlotDisabled && part != null)
-                    part.mpb.SetColor(propId, zero);
+                bool groupNeedsCustomState = false;
+                for (int g = 0; g < 3; g++)
+                {
+                    bool gOn = IsGroupActive(layoutSlots, slotActive, g);
+                    float target = gOn ? liveScalar : 0f;
+                    b.RingTarget[g] = target;
+
+                    if (immediate)
+                    {
+                        b.RingState[g] = target;
+                    }
+                    else
+                    {
+                        // If a ring was previously following live ModuleColorChanger cleanly and was just shut off,
+                        // make sure its starting heat reflects the actual live heat BEFORE starting cooldown!
+                        if (!gOn && b.RingLastPainted[g] < 0f)
+                            b.RingState[g] = liveScalar;
+                    }
+
+                    if (!gOn || Mathf.Abs(b.RingState[g] - liveScalar) > 0.004f)
+                        groupNeedsCustomState = true;
+                    if (Mathf.Abs(b.RingState[g] - target) > 0.004f)
+                        anyFading = true;
+                }
+
+                b.IsGroupManaged = groupNeedsCustomState || anySlotDisabled;
+
+                // Rebuild LiveRenderersList: only groups that are ON AND already synced with liveScalar
+                // stay directly driven by stock ModuleColorChanger; cooling/warming/cold groups are driven by RingState!
+                b.LiveRenderersList.Clear();
+
+                if (b.IsGroupManaged && part != null)
+                    part.mpb.SetColor(propId, b.ZeroColor);
 
                 for (int r = 0; r < b.AllRenderers.Length; r++)
                 {
                     Renderer rend = b.AllRenderers[r];
                     if (rend == null) continue;
 
-                    int sIdx = b.RendererSlotIndex[r];
-                    bool isOn = (slotActive == null || sIdx < 0 || sIdx >= slotActive.Length) || slotActive[sIdx];
-                    if (isOn)
+                    int g = b.RendererGroupIndex[r];
+                    bool gOn = IsGroupActive(layoutSlots, slotActive, g);
+                    bool syncedToLive = gOn && Mathf.Abs(b.RingState[g] - liveScalar) <= 0.004f;
+
+                    if (syncedToLive)
                     {
                         b.LiveRenderersList.Add(rend);
                         b.LastAppliedFactor[r] = 1f;
+                        b.RingLastPainted[g] = -1f; // Indicates synced to live
                     }
                     else
                     {
+                        Color col = EvaluateColorChangerAt(b.Module, b.RingState[g]);
                         rend.GetPropertyBlock(_sharedMpb);
-                        _sharedMpb.SetColor(propId, zero);
+                        _sharedMpb.SetColor(propId, col);
                         rend.SetPropertyBlock(_sharedMpb);
-                        b.LastAppliedFactor[r] = 0f;
+                        b.LastAppliedFactor[r] = b.RingState[g];
+                        b.RingLastPainted[g] = b.RingState[g];
                     }
+                }
+            }
+
+            HasActiveRingGlowFade = anyFading;
+            if (part != null)
+                ClusterColorChangerGuard.SetIsolated(part, anySlotDisabled || anyFading);
+        }
+
+        /// <summary>
+        /// Zero-GC per-frame smooth thermal cooldown &amp; warmup tick (only runs while HasActiveRingGlowFade == true!).
+        /// Automatically clears HasActiveRingGlowFade to false once all rings finish cooling/warming,
+        /// allowing ModuleBPNPEngineCluster to drop back to enabled = false (0.000 ms CPU)!
+        /// </summary>
+        public void TickRingGlowFades(Part part, ClusterSlot[] layoutSlots, bool[] slotActive, float dt)
+        {
+            if (!HasActiveRingGlowFade || ColorChangers.Length == 0 || dt <= 0f)
+            {
+                HasActiveRingGlowFade = false;
+                return;
+            }
+            if (_sharedMpb == null) _sharedMpb = new MaterialPropertyBlock();
+
+            bool anyStillFading = false;
+            bool anySlotDisabled = false;
+            if (slotActive != null)
+            {
+                for (int i = 0; i < slotActive.Length; i++)
+                {
+                    if (!slotActive[i]) { anySlotDisabled = true; break; }
+                }
+            }
+
+            for (int c = 0; c < ColorChangers.Length; c++)
+            {
+                ColorChangerBinding b = ColorChangers[c];
+                if (b.Module == null || b.LiveRenderersList == null) continue;
+
+                float liveScalar = ReadColorChangerLiveScalar(b.Module);
+                int propId = b.Module.shaderPropertyInt != 0
+                    ? b.Module.shaderPropertyInt
+                    : Shader.PropertyToID(b.Module.shaderProperty);
+                float maxStep = b.FadeRate * dt;
+
+                bool needRebuildLiveList = false;
+                bool g0Repaint = false, g1Repaint = false, g2Repaint = false;
+
+                for (int g = 0; g < 3; g++)
+                {
+                    bool gOn = IsGroupActive(layoutSlots, slotActive, g);
+                    float target = gOn ? liveScalar : 0f;
+                    b.RingTarget[g] = target;
+
+                    // If already synced directly to stock ModuleColorChanger (RingLastPainted < 0 and ring is ON), track liveScalar
+                    if (gOn && b.RingLastPainted[g] < 0f)
+                    {
+                        b.RingState[g] = liveScalar;
+                        continue;
+                    }
+
+                    float cur = b.RingState[g];
+                    float next = Mathf.MoveTowards(cur, target, maxStep);
+                    b.RingState[g] = next;
+
+                    bool reachedTarget = Mathf.Abs(next - target) <= 0.003f;
+                    if (reachedTarget)
+                    {
+                        next = target;
+                        b.RingState[g] = next;
+                        if (gOn)
+                        {
+                            // Warmup complete! Hand this ring back to stock ModuleColorChanger directly!
+                            b.RingLastPainted[g] = -1f;
+                            needRebuildLiveList = true;
+                        }
+                        else if (Mathf.Abs(b.RingLastPainted[g] - next) > 0.0005f)
+                        {
+                            // Final clean paint at 0.0 (cold dark metal)
+                            if (g == 0) g0Repaint = true;
+                            else if (g == 1) g1Repaint = true;
+                            else g2Repaint = true;
+                        }
+                    }
+                    else
+                    {
+                        anyStillFading = true;
+                        if (b.RingLastPainted[g] < 0f || Mathf.Abs(b.RingLastPainted[g] - next) >= 0.012f)
+                        {
+                            if (g == 0) g0Repaint = true;
+                            else if (g == 1) g1Repaint = true;
+                            else g2Repaint = true;
+                        }
+                    }
+                }
+
+                if (needRebuildLiveList)
+                {
+                    b.LiveRenderersList.Clear();
+                    for (int r = 0; r < b.AllRenderers.Length; r++)
+                    {
+                        Renderer rend = b.AllRenderers[r];
+                        if (rend == null) continue;
+                        int g = b.RendererGroupIndex[r];
+                        if (b.RingLastPainted[g] < 0f)
+                        {
+                            b.LiveRenderersList.Add(rend);
+                            Color liveCol = EvaluateColorChangerAt(b.Module, liveScalar);
+                            rend.GetPropertyBlock(_sharedMpb);
+                            _sharedMpb.SetColor(propId, liveCol);
+                            rend.SetPropertyBlock(_sharedMpb);
+                        }
+                    }
+                }
+
+                if (g0Repaint || g1Repaint || g2Repaint)
+                {
+                    Color c0 = g0Repaint ? EvaluateColorChangerAt(b.Module, b.RingState[0]) : Color.black;
+                    Color c1 = g1Repaint ? EvaluateColorChangerAt(b.Module, b.RingState[1]) : Color.black;
+                    Color c2 = g2Repaint ? EvaluateColorChangerAt(b.Module, b.RingState[2]) : Color.black;
+
+                    for (int r = 0; r < b.AllRenderers.Length; r++)
+                    {
+                        Renderer rend = b.AllRenderers[r];
+                        if (rend == null) continue;
+                        int g = b.RendererGroupIndex[r];
+                        if ((g == 0 && g0Repaint) || (g == 1 && g1Repaint) || (g == 2 && g2Repaint))
+                        {
+                            Color col = g == 0 ? c0 : (g == 1 ? c1 : c2);
+                            rend.GetPropertyBlock(_sharedMpb);
+                            _sharedMpb.SetColor(propId, col);
+                            rend.SetPropertyBlock(_sharedMpb);
+                        }
+                    }
+
+                    if (g0Repaint) b.RingLastPainted[0] = b.RingState[0];
+                    if (g1Repaint) b.RingLastPainted[1] = b.RingState[1];
+                    if (g2Repaint) b.RingLastPainted[2] = b.RingState[2];
+                }
+            }
+
+            HasActiveRingGlowFade = anyStillFading;
+            if (!anyStillFading && !anySlotDisabled && part != null)
+                ClusterColorChangerGuard.SetIsolated(part, false);
+        }
+
+        /// <summary>
+        /// Re-stamps exact per-ring colors (active, cooling down, warming up, or cold) immediately after
+        /// Part.SetHighlight or MaterialColorUpdater.Update writes shared Part.mpb, eliminating all flicker!
+        /// </summary>
+        public void ReapplyColorChangerStatesAfterPartMpb(Part part)
+        {
+            if (ColorChangers.Length == 0 || part == null) return;
+            if (_sharedMpb == null) _sharedMpb = new MaterialPropertyBlock();
+
+            for (int c = 0; c < ColorChangers.Length; c++)
+            {
+                ColorChangerBinding b = ColorChangers[c];
+                if (b.Module == null) continue;
+
+                int propId = b.Module.shaderPropertyInt != 0
+                    ? b.Module.shaderPropertyInt
+                    : Shader.PropertyToID(b.Module.shaderProperty);
+                Color liveCol = SoftInterop.GetColorChangerColor != null
+                    ? SoftInterop.GetColorChangerColor(b.Module)
+                    : EvaluateColorChangerAt(b.Module, ReadColorChangerLiveScalar(b.Module));
+
+                Color c0 = b.RingLastPainted[0] < 0f ? liveCol : EvaluateColorChangerAt(b.Module, b.RingState[0]);
+                Color c1 = b.RingLastPainted[1] < 0f ? liveCol : EvaluateColorChangerAt(b.Module, b.RingState[1]);
+                Color c2 = b.RingLastPainted[2] < 0f ? liveCol : EvaluateColorChangerAt(b.Module, b.RingState[2]);
+
+                for (int r = 0; r < b.AllRenderers.Length; r++)
+                {
+                    Renderer rend = b.AllRenderers[r];
+                    if (rend == null) continue;
+                    int g = b.RendererGroupIndex[r];
+                    Color col = g == 0 ? c0 : (g == 1 ? c1 : c2);
+                    // Only touch renderers that actually have a non-zero color to preserve
+                    if (col == b.ZeroColor) continue;
+                    rend.GetPropertyBlock(_sharedMpb);
+                    _sharedMpb.SetColor(propId, col);
+                    rend.SetPropertyBlock(_sharedMpb);
                 }
             }
         }
@@ -1754,10 +2037,10 @@ namespace BestPartIsNoPart
             }
         }
 
-        public void ResetColorChangerDiffModulation(Part part, bool[] slotActive)
+        public void ResetColorChangerDiffModulation(Part part, ClusterSlot[] layoutSlots, bool[] slotActive)
         {
             if (ColorChangers.Length == 0) return;
-            ApplyColorChangerRingStates(part, slotActive);
+            ApplyColorChangerRingStates(part, layoutSlots, slotActive, immediate: false);
         }
 
         /// <summary>

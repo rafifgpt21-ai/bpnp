@@ -610,6 +610,11 @@ namespace BestPartIsNoPart
 
         #region Visual Diff Capture & Replay (B9PartSwitch + ModulePartVariants)
 
+        /// <summary>
+        /// Captures active/inactive transform &amp; renderer states and texture overrides using exact
+        /// integer child-index paths (e.g. "0,2,1") instead of Unity Transform.Find("/"), because
+        /// KSP MODEL {} nodes literally contain '/' slashes in Transform.name!
+        /// </summary>
         public static void CaptureVisualDiff(Part part, ConfigNode dst)
         {
             if (part == null || dst == null) return;
@@ -625,7 +630,7 @@ namespace BestPartIsNoPart
             CaptureVisualDiffRecursive(prefabModel, liveModel, string.Empty, dst);
         }
 
-        private static void CaptureVisualDiffRecursive(Transform pref, Transform live, string path, ConfigNode dst)
+        private static void CaptureVisualDiffRecursive(Transform pref, Transform live, string idxPath, ConfigNode dst)
         {
             int count = Mathf.Min(pref.childCount, live.childCount);
             for (int i = 0; i < count; i++)
@@ -633,25 +638,31 @@ namespace BestPartIsNoPart
                 Transform pc = pref.GetChild(i);
                 Transform lc = live.GetChild(i);
                 if (pc == null || lc == null) continue;
-                if (pc.name != lc.name) continue;
                 if (lc.name.StartsWith("BPNP_", StringComparison.Ordinal) || lc.name.StartsWith("Waterfall_FX_", StringComparison.Ordinal))
                     continue;
 
-                string childPath = string.IsNullOrEmpty(path) ? lc.name : (path + "/" + lc.name);
+                string childIdx = string.IsNullOrEmpty(idxPath) ? i.ToString() : (idxPath + "," + i);
 
-                if (lc.gameObject.activeSelf != pc.gameObject.activeSelf)
+                // Always explicitly record inactive transforms & diffs so B9PartSwitch / PartVariants never Z-fight
+                if (!lc.gameObject.activeSelf)
                 {
-                    dst.AddValue(lc.gameObject.activeSelf ? "enPath" : "disPath", childPath);
+                    dst.AddValue("disIdx", childIdx);
+                }
+                else if (!pc.gameObject.activeSelf)
+                {
+                    dst.AddValue("enIdx", childIdx);
                 }
 
                 var pr = pc.GetComponent<Renderer>();
                 var lr = lc.GetComponent<Renderer>();
                 if (pr != null && lr != null)
                 {
-                    if (lr.enabled != pr.enabled)
-                        dst.AddValue(lr.enabled ? "renOn" : "renOff", childPath);
+                    if (!lr.enabled)
+                        dst.AddValue("renOffIdx", childIdx);
+                    else if (!pr.enabled)
+                        dst.AddValue("renOnIdx", childIdx);
 
-                    // Capture mainTexture swap (e.g. B9PartSwitch texture switcher)
+                    // Capture mainTexture swap (e.g. B9PartSwitch texture switcher / ModulePartVariants)
                     Material pm = pr.sharedMaterial;
                     Material lm = lr.sharedMaterial;
                     if (lm != null && pm != null && lm.HasProperty("_MainTex") && pm.HasProperty("_MainTex"))
@@ -659,20 +670,45 @@ namespace BestPartIsNoPart
                         Texture pt = pm.GetTexture("_MainTex");
                         Texture lt = lm.GetTexture("_MainTex");
                         if (lt != null && lt != pt && !string.IsNullOrEmpty(lt.name))
-                            dst.AddValue("tex", childPath + "|" + lt.name);
+                            dst.AddValue("texIdx", childIdx + "|" + lt.name);
                     }
                 }
 
                 if (pc.childCount > 0 && lc.childCount > 0)
-                    CaptureVisualDiffRecursive(pc, lc, childPath, dst);
+                    CaptureVisualDiffRecursive(pc, lc, childIdx, dst);
             }
+        }
+
+        private static Transform ResolveByIndexPath(Transform root, string idxPath)
+        {
+            if (root == null || string.IsNullOrEmpty(idxPath)) return null;
+            Transform cur = root;
+            int start = 0;
+            int len = idxPath.Length;
+            while (start < len)
+            {
+                int comma = idxPath.IndexOf(',', start);
+                int end = comma < 0 ? len : comma;
+                int idx = 0;
+                for (int k = start; k < end; k++)
+                {
+                    char ch = idxPath[k];
+                    if (ch < '0' || ch > '9') return null;
+                    idx = idx * 10 + (ch - '0');
+                }
+                if (idx < 0 || idx >= cur.childCount) return null;
+                cur = cur.GetChild(idx);
+                if (cur == null) return null;
+                start = comma < 0 ? len : (comma + 1);
+            }
+            return cur;
         }
 
         public static void ApplyVisualDiff(Part anchorPart, AvailablePart sourceAp, Transform slotRoot, ConfigNode src)
         {
             if (slotRoot == null || src == null) return;
 
-            // 1. Apply stock ModulePartVariants if saved
+            // 1. Apply stock ModulePartVariants first (for material/shader properties)
             string variantName = src.GetValue("variantName");
             if (!string.IsNullOrEmpty(variantName) && sourceAp != null && sourceAp.partPrefab != null)
             {
@@ -686,60 +722,64 @@ namespace BestPartIsNoPart
                         {
                             try
                             {
-                                Material[] mats = sourceAp.partPrefab.GetComponent<Part>() != null
-                                    ? null
-                                    : null;
-                                ModulePartVariants.ApplyVariant(anchorPart, slotRoot, v, mats, false);
+                                var rends = slotRoot.GetComponentsInChildren<Renderer>(true);
+                                var mats = new List<Material>(rends.Length);
+                                for (int r = 0; r < rends.Length; r++)
+                                {
+                                    if (rends[r] != null && rends[r].materials != null)
+                                        mats.AddRange(rends[r].materials);
+                                }
+                                ModulePartVariants.ApplyVariant(anchorPart, slotRoot, v, mats.ToArray(), false);
                             }
-                            catch { /* fall back to explicit path toggles below */ }
+                            catch { /* fall back to explicit index toggles below */ }
                             break;
                         }
                     }
                 }
             }
 
-            // 2. Apply explicit active/disabled paths (handles B9PartSwitch mesh switching)
-            string[] enPaths = src.GetValues("enPath");
-            for (int i = 0; i < enPaths.Length; i++)
+            // 2. Apply exact integer child-index active/inactive toggles (immune to '/' in KSP MODEL {} names!)
+            string[] enIdx = src.GetValues("enIdx");
+            for (int i = 0; i < enIdx.Length; i++)
             {
-                Transform t = slotRoot.Find(enPaths[i]);
+                Transform t = ResolveByIndexPath(slotRoot, enIdx[i]);
                 if (t != null) t.gameObject.SetActive(true);
             }
 
-            string[] disPaths = src.GetValues("disPath");
-            for (int i = 0; i < disPaths.Length; i++)
+            string[] disIdx = src.GetValues("disIdx");
+            for (int i = 0; i < disIdx.Length; i++)
             {
-                Transform t = slotRoot.Find(disPaths[i]);
+                Transform t = ResolveByIndexPath(slotRoot, disIdx[i]);
                 if (t != null) t.gameObject.SetActive(false);
             }
 
-            string[] renOn = src.GetValues("renOn");
-            for (int i = 0; i < renOn.Length; i++)
+            string[] renOnIdx = src.GetValues("renOnIdx");
+            for (int i = 0; i < renOnIdx.Length; i++)
             {
-                Transform t = slotRoot.Find(renOn[i]);
+                Transform t = ResolveByIndexPath(slotRoot, renOnIdx[i]);
                 var r = t != null ? t.GetComponent<Renderer>() : null;
                 if (r != null) r.enabled = true;
             }
 
-            string[] renOff = src.GetValues("renOff");
-            for (int i = 0; i < renOff.Length; i++)
+            string[] renOffIdx = src.GetValues("renOffIdx");
+            for (int i = 0; i < renOffIdx.Length; i++)
             {
-                Transform t = slotRoot.Find(renOff[i]);
+                Transform t = ResolveByIndexPath(slotRoot, renOffIdx[i]);
                 var r = t != null ? t.GetComponent<Renderer>() : null;
                 if (r != null) r.enabled = false;
             }
 
-            // 3. Apply texture overrides if captured
-            string[] texSpecs = src.GetValues("tex");
-            if (texSpecs.Length > 0 && GameDatabase.Instance != null)
+            // 3. Apply texture overrides by index path
+            string[] texIdx = src.GetValues("texIdx");
+            if (texIdx.Length > 0 && GameDatabase.Instance != null)
             {
-                for (int i = 0; i < texSpecs.Length; i++)
+                for (int i = 0; i < texIdx.Length; i++)
                 {
-                    int sep = texSpecs[i].IndexOf('|');
-                    if (sep <= 0 || sep >= texSpecs[i].Length - 1) continue;
-                    string relPath = texSpecs[i].Substring(0, sep);
-                    string texName = texSpecs[i].Substring(sep + 1);
-                    Transform t = slotRoot.Find(relPath);
+                    int sep = texIdx[i].IndexOf('|');
+                    if (sep <= 0 || sep >= texIdx[i].Length - 1) continue;
+                    string idxPath = texIdx[i].Substring(0, sep);
+                    string texName = texIdx[i].Substring(sep + 1);
+                    Transform t = ResolveByIndexPath(slotRoot, idxPath);
                     var r = t != null ? t.GetComponent<Renderer>() : null;
                     if (r == null) continue;
 

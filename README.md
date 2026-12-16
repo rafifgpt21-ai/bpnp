@@ -5,7 +5,7 @@
 ### *"The best part is no part."* — Slash your KSP 1.12.5 part count by 50–85% without sacrificing a single nozzle, tank, RCS thruster, or spotlight.
 
 [![KSP Version](https://img.shields.io/badge/KSP-1.12.5-1E90FF?style=for-the-badge)](https://www.kerbalspaceprogram.com/)
-[![Release](https://img.shields.io/badge/Version-2.0.1-00C853?style=for-the-badge)](https://github.com/rafifgpt21-ai/bpinp/releases)
+[![Release](https://img.shields.io/badge/Version-2.0.2-00C853?style=for-the-badge)](https://github.com/rafifgpt21-ai/bpinp/releases)
 [![Flight Overhead](https://img.shields.io/badge/Flight_CPU-0.000_ms_Passive-00B8D4?style=for-the-badge)](#performance-engineering)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](LICENSE)
 
@@ -146,6 +146,10 @@ BestPartIsNoPart has **zero hard dependencies on optional mods** (all third-part
 ---
 
 ## Changelog
+
+### v2.0.2
+* **Fixed** Z-fighting on welded `B9PartSwitch` / `ModulePartVariants` parts using `MODEL {}` (e.g. NearFutureLaunchVehicles adapters & tanks) by serializing visual diffs with integer child-index paths (immune to `/` slashes in KSP `MODEL {}` transform names) and replaying welded visual diffs if the Anchor's B9PartSwitch subtype changes.
+* **Improved** independent cluster ring shutdown glow: shut-down rings now **smoothly cool down** (swift chamber tail-off + gradual metal bell orange → red → dark fade) and re-ignited rings **smoothly warm back up**, with zero-GC per-ring state that auto-sleeps back to `0.000 ms` CPU once transitions complete.
 
 ### v2.0.1
 * **Fixed** shut-down cluster outer rings flashing orange/glowing when hovering or during thermal updates by isolating `ModuleColorChanger.UpdateColor` from shared `Part.mpb` (zero-GC `~0.3 ns` fast-path guard).

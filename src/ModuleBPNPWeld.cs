@@ -405,9 +405,32 @@ namespace BestPartIsNoPart
             RepositionWeldedSlots();
         }
 
-        public void OnAfterB9SubtypeChanged() { }
-        public void OnAfterPartVariantRefreshed() { }
+        public void OnAfterB9SubtypeChanged()
+        {
+            if (!_started || !IsWelded) return;
+            ReapplyAllWeldedVisualDiffs();
+        }
+
+        public void OnAfterPartVariantRefreshed()
+        {
+            if (!_started || !IsWelded) return;
+            ReapplyAllWeldedVisualDiffs();
+        }
+
         public void OnAfterWaterfallInitialized() { }
+
+        private void ReapplyAllWeldedVisualDiffs()
+        {
+            int count = Mathf.Min(_slotRoots.Count, _weldedParts.Count);
+            for (int i = 0; i < count; i++)
+            {
+                Transform tf = _slotRoots[i];
+                WeldedPartRecord rec = _weldedParts[i];
+                if (tf == null || rec.VisualDiff == null) continue;
+                AvailablePart ap = PartLoader.getPartInfoByName(rec.PartName);
+                BPNPTransformUtils.ApplyVisualDiff(part, ap, tf, rec.VisualDiff);
+            }
+        }
 
         #endregion
 

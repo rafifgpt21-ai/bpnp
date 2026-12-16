@@ -190,7 +190,7 @@ namespace BestPartIsNoPart
                 if (_hasEngines && _engineAdapters != null)
                 {
                     _engineAdapters.RebuildPerCloneAnimatorsAndConstraints(part, _slotRoots);
-                    _engineAdapters.BindColorChangers(part, _slotRoots, _slotActiveAllOn);
+                    _engineAdapters.BindColorChangers(part, _slotRoots, null, _slotActiveAllOn);
                     _engineAdapters.BindWaterfallEffects(part, _slotRoots, _slotActiveAllOn, optimizeLights: mergedCount > 4);
                     _engineAdapters.ApplyActiveScaling(_slotActiveAllOn, mergedCount, mergedCount);
                 }

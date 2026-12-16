@@ -353,29 +353,12 @@ namespace BestPartIsNoPart
 
         private static void ReapplyActiveColorChangers(Part part)
         {
-            if (SoftInterop.ColorChangerRenderers == null || SoftInterop.GetColorChangerColor == null) return;
-
-            var mods = part.Modules;
-            MaterialPropertyBlock scratch = ClusterColorChangerGuard.GetScratchMpb();
-            for (int m = 0; m < mods.Count; m++)
+            if (part == null) return;
+            var uec = part.FindModuleImplementing<ModuleBPNPEngineCluster>();
+            if (uec != null)
             {
-                if (!(mods[m] is ModuleColorChanger cc)) continue;
-                var liveRenderers = SoftInterop.ColorChangerRenderers.GetValue(cc) as System.Collections.Generic.List<Renderer>;
-                if (liveRenderers == null || liveRenderers.Count == 0) continue;
-
-                int propId = cc.shaderPropertyInt != 0
-                    ? cc.shaderPropertyInt
-                    : Shader.PropertyToID(cc.shaderProperty);
-                Color col = SoftInterop.GetColorChangerColor(cc);
-
-                for (int i = liveRenderers.Count - 1; i >= 0; i--)
-                {
-                    Renderer r = liveRenderers[i];
-                    if (r == null) continue;
-                    r.GetPropertyBlock(scratch);
-                    scratch.SetColor(propId, col);
-                    r.SetPropertyBlock(scratch);
-                }
+                uec.ReapplyColorChangerStatesAfterPartMpb();
+                return;
             }
         }
 
