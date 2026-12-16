@@ -4,7 +4,7 @@ These instructions apply specifically to the **BestPartIsNoPart** KSP 1.12.5 mod
 
 ## Mandatory Git Remote & Push Policy
 
-- **Canonical Git Remote (`origin`):** `https://github.com/rafifgpt21-ai/bpinp.git`
+- **Canonical Git Remote (`origin`):** `https://github.com/rafifgpt21-ai/bpnp.git`
 - **Default Branch:** `main`
 - **ALWAYS auto-commit & push without being asked:** Whenever you complete code edits, bug fixes, patch updates, documentation changes, or version bumps in `BestPartIsNoPart`, you MUST automatically (without waiting for the user to ask):
   1. Verify the Release build compiles cleanly with `0 Warning(s), 0 Error(s)` and passes `Mono.Cecil` PE verification.

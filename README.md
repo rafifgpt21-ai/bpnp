@@ -5,7 +5,7 @@
 ### *"The best part is no part."* — Slash your KSP 1.12.5 part count by 50–85% without sacrificing a single nozzle, tank, RCS thruster, or spotlight.
 
 [![KSP Version](https://img.shields.io/badge/KSP-1.12.5-1E90FF?style=for-the-badge)](https://www.kerbalspaceprogram.com/)
-[![Release](https://img.shields.io/badge/Version-2.0.2-00C853?style=for-the-badge)](https://github.com/rafifgpt21-ai/bpinp/releases)
+[![Release](https://img.shields.io/badge/Version-2.0.3-00C853?style=for-the-badge)](https://github.com/rafifgpt21-ai/bpnp/releases)
 [![Flight Overhead](https://img.shields.io/badge/Flight_CPU-0.000_ms_Passive-00B8D4?style=for-the-badge)](#performance-engineering)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](LICENSE)
 
@@ -139,13 +139,17 @@ BestPartIsNoPart has **zero hard dependencies on optional mods** (all third-part
 * **[Harmony 2 (`HarmonyKSP`)](https://github.com/KSPModdingLibs/HarmonyKSP)** (`000_Harmony`)
 
 ### Installation
-1. Download the latest `BestPartIsNoPart.zip` from **[GitHub Releases](https://github.com/rafifgpt21-ai/bpinp/releases)**.
+1. Download the latest `BestPartIsNoPart.zip` from **[GitHub Releases](https://github.com/rafifgpt21-ai/bpnp/releases)**.
 2. Extract the `GameData/BestPartIsNoPart/` folder directly into your `<KSP_Install>/GameData/` directory.
 3. Launch KSP and build bigger than ever.
 
 ---
 
 ## Changelog
+
+### v2.0.3
+* **Added** Auto-Lock on welded assemblies (`ModuleBPNPWeld`): cleanly hides `ModuleB9PartSwitch`, `ModulePartVariants`, and `TweakScale` PAW controls while welded (with a `Variants / Scale: Locked (Unweld to edit)` indicator) and restores every original control losslessly on `Unweld Assembly`.
+* **Fixed** `B9PartSwitch.UpdateOnStart()` resource reset protection: snapshots and restores merged welded tank `PartResources` across `.craft` reload and Flight launch so welded B9 fuel tanks never lose absorbed fuel capacity.
 
 ### v2.0.2
 * **Fixed** Z-fighting on welded `B9PartSwitch` / `ModulePartVariants` parts using `MODEL {}` (e.g. NearFutureLaunchVehicles adapters & tanks) by serializing visual diffs with integer child-index paths (immune to `/` slashes in KSP `MODEL {}` transform names) and replaying welded visual diffs if the Anchor's B9PartSwitch subtype changes.

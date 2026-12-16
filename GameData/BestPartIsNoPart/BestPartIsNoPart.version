@@ -1,16 +1,16 @@
 {
   "NAME": "BestPartIsNoPart",
-  "URL": "https://raw.githubusercontent.com/rafifgpt21-ai/bpinp/main/GameData/BestPartIsNoPart/BestPartIsNoPart.version",
-  "DOWNLOAD": "https://github.com/rafifgpt21-ai/bpinp/releases",
+  "URL": "https://raw.githubusercontent.com/rafifgpt21-ai/bpnp/main/GameData/BestPartIsNoPart/BestPartIsNoPart.version",
+  "DOWNLOAD": "https://github.com/rafifgpt21-ai/bpnp/releases",
   "GITHUB": {
     "USERNAME": "rafifgpt21-ai",
-    "REPOSITORY": "bpinp",
+    "REPOSITORY": "bpnp",
     "ALLOW_PRE_RELEASE": false
   },
   "VERSION": {
     "MAJOR": 2,
     "MINOR": 0,
-    "PATCH": 2,
+    "PATCH": 3,
     "BUILD": 0
   },
   "KSP_VERSION": {

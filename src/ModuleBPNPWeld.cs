@@ -96,15 +96,39 @@ namespace BestPartIsNoPart
             groupName = GroupId, groupDisplayName = GroupTitle, groupStartCollapsed = false)]
         public string weldStatusDisplay = string.Empty;
 
+        [KSPField(isPersistant = false, guiActive = false, guiActiveEditor = false, guiName = "Variants / Scale",
+            groupName = GroupId, groupDisplayName = GroupTitle, groupStartCollapsed = false)]
+        public string variantLockDisplay = "Locked (Unweld to edit)";
+
         #endregion
 
         #region Runtime State
+
+        private struct LockedFieldState
+        {
+            public BaseField Field;
+            public bool OrigEditor;
+            public bool OrigFlight;
+        }
+
+        private struct LockedEventState
+        {
+            public BaseEvent Event;
+            public bool OrigEditor;
+            public bool OrigFlight;
+        }
 
         private readonly List<WeldedPartRecord> _weldedParts = new List<WeldedPartRecord>(8);
         private readonly List<SyntheticNodeRecord> _syntheticNodes = new List<SyntheticNodeRecord>(8);
         private readonly List<BaseResourceRecord> _baseResources = new List<BaseResourceRecord>(4);
         private readonly List<SurfaceChildBindRecord> _extSurfaceBinds = new List<SurfaceChildBindRecord>(8);
         private readonly List<Transform> _slotRoots = new List<Transform>(8);
+
+        private readonly List<LockedFieldState> _lockedFields = new List<LockedFieldState>(6);
+        private readonly List<LockedEventState> _lockedEvents = new List<LockedEventState>(4);
+        private List<BaseResourceRecord> _preExternalResources;
+        private int _externalResourceGuardDepth;
+        private bool _pawEventHooked;
 
         private Vector3 _baseCoMOffset;
         private bool _baseCoMCaptured;
@@ -301,11 +325,18 @@ namespace BestPartIsNoPart
             CaptureBaseCoM();
             ConfigureUIControls();
 
+            if (!_pawEventHooked)
+            {
+                GameEvents.onPartActionUIShown.Add(OnPawShown);
+                _pawEventHooked = true;
+            }
+
             if (IsWelded)
             {
                 EnsureSyntheticAttachNodesPresent();
                 RebuildWeldedGeometry(recalculateDragCubes: false);
                 part.CoMOffset = weldedCoMOffset;
+                ApplyWeldedVariantLock(true);
             }
 
             UpdatePawVisibility(refreshWindow: false);
@@ -320,15 +351,26 @@ namespace BestPartIsNoPart
 
             if (IsWelded)
             {
-                // Re-apply TweakScale compensation in case TweakScale ran after our OnStart
+                // Re-apply TweakScale compensation and variant lock after B9PartSwitch/TweakScale finish OnStart
                 RepositionWeldedSlots();
+                ReapplyAllWeldedVisualDiffs();
                 part.CoMOffset = weldedCoMOffset;
+                ApplyWeldedVariantLock(true);
                 BPNPTransformUtils.RefreshPartHighlighters(part);
                 if (HighLogic.LoadedSceneIsEditor)
                     ClusterAdapterState.NotifyTweakScaleMassCost(part);
             }
 
             UpdatePawVisibility(refreshWindow: false);
+        }
+
+        private void OnDestroy()
+        {
+            if (_pawEventHooked)
+            {
+                GameEvents.onPartActionUIShown.Remove(OnPawShown);
+                _pawEventHooked = false;
+            }
         }
 
         public override void OnWasCopied(PartModule copyPartModule, bool asSymCounterpart)
@@ -397,18 +439,75 @@ namespace BestPartIsNoPart
         public Callback<Rect> GetDrawModulePanelCallback() => null;
         public string GetPrimaryField() => string.Empty;
 
-        public void OnBeforeExternalModuleChange() { }
+        public void OnBeforeExternalModuleChange()
+        {
+            if (!IsWelded || part == null || part.Resources == null) return;
+            // Snapshot exact merged PartResources BEFORE B9PartSwitch.UpdateOnStart or TweakScale
+            // can reset Anchor tank capacity back to a single tank on .craft load / Flight launch!
+            if (_externalResourceGuardDepth == 0)
+            {
+                _preExternalResources = new List<BaseResourceRecord>(part.Resources.Count);
+                for (int i = 0; i < part.Resources.Count; i++)
+                {
+                    PartResource pr = part.Resources[i];
+                    if (pr == null) continue;
+                    _preExternalResources.Add(new BaseResourceRecord
+                    {
+                        Name = pr.resourceName,
+                        Amount = pr.amount,
+                        MaxAmount = pr.maxAmount,
+                        FlowState = pr.flowState,
+                        IsTweakable = pr.isTweakable,
+                        HideFlow = pr.hideFlow,
+                        IsVisible = pr.isVisible,
+                        FlowMode = pr.flowMode
+                    });
+                }
+            }
+            _externalResourceGuardDepth++;
+        }
+
+        private void RestoreProtectedWeldedResources()
+        {
+            if (_externalResourceGuardDepth > 0) _externalResourceGuardDepth--;
+            if (_externalResourceGuardDepth > 0) return;
+            if (!IsWelded || _preExternalResources == null || part == null || part.Resources == null)
+            {
+                _preExternalResources = null;
+                return;
+            }
+
+            for (int i = 0; i < _preExternalResources.Count; i++)
+            {
+                BaseResourceRecord saved = _preExternalResources[i];
+                PartResource existing = part.Resources[saved.Name];
+                if (existing != null)
+                {
+                    existing.maxAmount = saved.MaxAmount;
+                    existing.amount = Math.Min(saved.MaxAmount, saved.Amount);
+                }
+                else
+                {
+                    part.Resources.Add(saved.Name, saved.Amount, saved.MaxAmount,
+                        saved.FlowState, saved.IsTweakable, saved.HideFlow, saved.IsVisible, saved.FlowMode);
+                }
+            }
+            _preExternalResources = null;
+        }
 
         public void OnAfterTweakScaleChanged()
         {
+            RestoreProtectedWeldedResources();
             if (!_started || !IsWelded) return;
             RepositionWeldedSlots();
         }
 
         public void OnAfterB9SubtypeChanged()
         {
-            if (!_started || !IsWelded) return;
-            ReapplyAllWeldedVisualDiffs();
+            RestoreProtectedWeldedResources();
+            if (!IsWelded) return;
+            if (_started) ReapplyAllWeldedVisualDiffs();
+            ApplyWeldedVariantLock(true);
         }
 
         public void OnAfterPartVariantRefreshed()
@@ -731,6 +830,7 @@ namespace BestPartIsNoPart
             part.CoMOffset = weldedCoMOffset;
 
             RebuildWeldedGeometry(recalculateDragCubes: true);
+            ApplyWeldedVariantLock(true);
 
             if (HighLogic.LoadedSceneIsEditor)
                 ClusterAdapterState.NotifyTweakScaleMassCost(part);
@@ -890,6 +990,7 @@ namespace BestPartIsNoPart
             if (part.DragCubes != null)
                 part.DragCubes.ForceUpdate(true, true, false);
 
+            ApplyWeldedVariantLock(false);
             BPNPTransformUtils.RefreshPartHighlighters(part);
 
             if (HighLogic.LoadedSceneIsEditor)
@@ -1090,6 +1191,123 @@ namespace BestPartIsNoPart
             }
         }
 
+        private void OnPawShown(UIPartActionWindow window, Part targetPart)
+        {
+            if (targetPart != part || !IsWelded) return;
+            ApplyWeldedVariantLock(true);
+            UpdatePawVisibility(refreshWindow: false);
+        }
+
+        /// <summary>
+        /// Option A Auto-Lock: cleanly hides ModuleB9PartSwitch, ModulePartVariants, and TweakScale PAW controls
+        /// on the Anchor Part while welded so switching fuel types or scaling cannot corrupt merged tank volumes/mass,
+        /// and restores every saved control losslessly upon Unweld. Zero per-frame CPU cost.
+        /// </summary>
+        private void ApplyWeldedVariantLock(bool locked)
+        {
+            if (part == null) return;
+            SoftInterop.EnsureInitialized();
+
+            if (locked)
+            {
+                for (int m = 0; m < part.Modules.Count; m++)
+                {
+                    PartModule pm = part.Modules[m];
+                    if (pm == null) continue;
+                    Type t = pm.GetType();
+
+                    bool isLockedSwitcher =
+                        pm is ModulePartVariants ||
+                        (SoftInterop.B9PartSwitchType != null && SoftInterop.B9PartSwitchType.IsAssignableFrom(t)) ||
+                        (SoftInterop.TweakScaleType != null && SoftInterop.TweakScaleType.IsAssignableFrom(t));
+
+                    if (!isLockedSwitcher) continue;
+
+                    if (pm.Fields != null)
+                    {
+                        for (int f = 0; f < pm.Fields.Count; f++)
+                        {
+                            BaseField bf = pm.Fields[f];
+                            if (bf == null) continue;
+                            if (!bf.guiActiveEditor && !bf.guiActive) continue;
+
+                            if (!ContainsLockedField(bf))
+                            {
+                                _lockedFields.Add(new LockedFieldState
+                                {
+                                    Field = bf,
+                                    OrigEditor = bf.guiActiveEditor,
+                                    OrigFlight = bf.guiActive
+                                });
+                            }
+                            bf.guiActiveEditor = false;
+                            bf.guiActive = false;
+                        }
+                    }
+
+                    if (pm.Events != null)
+                    {
+                        for (int e = 0; e < pm.Events.Count; e++)
+                        {
+                            BaseEvent be = pm.Events[e];
+                            if (be == null) continue;
+                            if (!be.guiActiveEditor && !be.guiActive) continue;
+
+                            if (!ContainsLockedEvent(be))
+                            {
+                                _lockedEvents.Add(new LockedEventState
+                                {
+                                    Event = be,
+                                    OrigEditor = be.guiActiveEditor,
+                                    OrigFlight = be.guiActive
+                                });
+                            }
+                            be.guiActiveEditor = false;
+                            be.guiActive = false;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                for (int i = 0; i < _lockedFields.Count; i++)
+                {
+                    LockedFieldState s = _lockedFields[i];
+                    if (s.Field != null)
+                    {
+                        s.Field.guiActiveEditor = s.OrigEditor;
+                        s.Field.guiActive = s.OrigFlight;
+                    }
+                }
+                _lockedFields.Clear();
+
+                for (int i = 0; i < _lockedEvents.Count; i++)
+                {
+                    LockedEventState s = _lockedEvents[i];
+                    if (s.Event != null)
+                    {
+                        s.Event.guiActiveEditor = s.OrigEditor;
+                        s.Event.guiActive = s.OrigFlight;
+                    }
+                }
+                _lockedEvents.Clear();
+            }
+        }
+
+        private bool ContainsLockedField(BaseField bf)
+        {
+            for (int i = 0; i < _lockedFields.Count; i++)
+                if (_lockedFields[i].Field == bf) return true;
+            return false;
+        }
+
+        private bool ContainsLockedEvent(BaseEvent be)
+        {
+            for (int i = 0; i < _lockedEvents.Count; i++)
+                if (_lockedEvents[i].Event == be) return true;
+            return false;
+        }
+
         private void UpdatePawVisibility(bool refreshWindow)
         {
             bool active = IsWelded;
@@ -1097,6 +1315,14 @@ namespace BestPartIsNoPart
 
             BaseField stFld = Fields[nameof(weldStatusDisplay)];
             if (stFld != null) { stFld.guiActive = active; stFld.guiActiveEditor = active; }
+
+            BaseField lockFld = Fields[nameof(variantLockDisplay)];
+            if (lockFld != null)
+            {
+                bool hasLocked = active && (_lockedFields.Count > 0 || _lockedEvents.Count > 0);
+                lockFld.guiActiveEditor = hasLocked;
+                lockFld.guiActive = false;
+            }
 
             BaseField colFld = Fields[nameof(optimizeColliders)];
             if (colFld != null) colFld.guiActiveEditor = active && _weldedParts.Count > 10;
