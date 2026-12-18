@@ -5,7 +5,7 @@
 ### *"The best part is no part."* — Slash your KSP 1.12.5 part count by 50–85% without sacrificing a single nozzle, tank, RCS thruster, or spotlight.
 
 [![KSP Version](https://img.shields.io/badge/KSP-1.12.5-1E90FF?style=for-the-badge)](https://www.kerbalspaceprogram.com/)
-[![Release](https://img.shields.io/badge/Version-2.3.0-00C853?style=for-the-badge)](https://github.com/rafifgpt21-ai/bpnp/releases)
+[![Release](https://img.shields.io/badge/Version-2.3.1-00C853?style=for-the-badge)](https://github.com/rafifgpt21-ai/bpnp/releases)
 [![Flight Overhead](https://img.shields.io/badge/Flight_CPU-0.000_ms_Passive-00B8D4?style=for-the-badge)](#performance-engineering)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](LICENSE)
 
@@ -146,6 +146,12 @@ BestPartIsNoPart has **zero hard dependencies on optional mods** (all third-part
 ---
 
 ## Changelog
+
+### v2.3.1
+* **Fixed** active radiator pump power scaling in `BPNPPassiveScaler`: `ModuleActiveRadiator.resHandler.inputResources` (ElectricCharge / pump resource draw, shared by both stock `ModuleActiveRadiator` and `SystemHeat.ModuleSystemHeatRadiator`) now scales accurately by panel/part count `N` (with re-entrant 1x restore & recapture across `TweakScale` and `B9PartSwitch` changes) for both `ModuleBPNPDeployableArray` and `ModuleBPNPSymmetryMerge`.
+* **Fixed** `ModuleBPNPDeployableArray` clones snapping back to the retracted pose the instant a deploy animation finishes: `ModuleDeployablePart.updateFSM()` calls `anim.Stop(animationName)` when entering `EXTENDED`, which resets Unity's legacy `AnimationState.normalizedTime` back to `0f`. `SyncCloneAnimations` now evaluates `deployState` first (`EXTENDED -> 1f`, `RETRACTED/BROKEN -> 0f`), only samples `normalizedTime` during `EXTENDING`/`RETRACTING` (with final-frame wrap guard), forces `WrapMode.ClampForever` + `AnimationCullingType.AlwaysAnimate` during `Sample()`, and calls `ca.Stop()` once during `BindCloneComponents` to prevent stray auto-play.
+
+* **Fixed** `NullReferenceException` in `BPNPPerfGuardAddon.Awake()` caused by passing `static` delegate methods to KSP's `GameEvents` (`EventData<T>.EvtDelegate` requires non-null `Target` instance methods).
 
 ### v2.3.0 — Deferred-Compatible Performance Expansion
 * **Added (Phase 1) Flight Static Mesh Baking (`BPNPStaticMeshBaker` inside `ModuleBPNPWeld`):**

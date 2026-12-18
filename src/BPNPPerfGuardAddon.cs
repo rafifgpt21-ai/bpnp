@@ -191,18 +191,19 @@ namespace BestPartIsNoPart
             }
         }
 
-        private static void OnGameStateLoad(ConfigNode node) => BPNPPerfGuardState.SyncFromSettings();
-        private static void OnSettingsApplied() => BPNPPerfGuardState.SyncFromSettings();
-        private static void OnPawShown(UIPartActionWindow w, Part p) => BPNPPerfGuardState.ForcePawRefresh();
-        private static void OnPawDismiss(Part p) => BPNPPerfGuardState.ForcePawRefresh();
-        private static void OnEditorShipModified(ShipConstruct s) => BPNPPerfGuardState.ForcePawRefresh();
-        private static void OnVesselModified(Vessel v) => BPNPPerfGuardState.ForcePawRefresh();
-        private static void OnVesselChange(Vessel v) => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: true);
-        private static void OnCrewModified(Vessel v) => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: true);
-        private static void OnCrewTransferred(GameEvents.HostedFromToAction<ProtoCrewMember, Part> data) => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: true);
-        private static void OnCrewEva(GameEvents.FromToAction<Part, Part> data) => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: true);
-        private static void OnCameraChange(CameraManager.CameraMode mode) => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: false);
-        private static void OnMapExited() => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: false);
-        private static void OnShowUI() => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: false);
+        // Instance methods (not static) — KSP's EventData<T>.EvtDelegate reads evt.Target and throws NRE on static delegates!
+        private void OnGameStateLoad(ConfigNode node) => BPNPPerfGuardState.SyncFromSettings();
+        private void OnSettingsApplied() => BPNPPerfGuardState.SyncFromSettings();
+        private void OnPawShown(UIPartActionWindow w, Part p) => BPNPPerfGuardState.ForcePawRefresh();
+        private void OnPawDismiss(Part p) => BPNPPerfGuardState.ForcePawRefresh();
+        private void OnEditorShipModified(ShipConstruct s) => BPNPPerfGuardState.ForcePawRefresh();
+        private void OnVesselModified(Vessel v) => BPNPPerfGuardState.ForcePawRefresh();
+        private void OnVesselChange(Vessel v) => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: true);
+        private void OnCrewModified(Vessel v) => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: true);
+        private void OnCrewTransferred(GameEvents.HostedFromToAction<ProtoCrewMember, Part> data) => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: true);
+        private void OnCrewEva(GameEvents.FromToAction<Part, Part> data) => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: true);
+        private void OnCameraChange(CameraManager.CameraMode mode) => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: false);
+        private void OnMapExited() => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: false);
+        private void OnShowUI() => BPNPPerfGuardState.ForcePortraitRefresh(clearCache: false);
     }
 }

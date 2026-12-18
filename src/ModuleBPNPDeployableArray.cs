@@ -536,22 +536,54 @@ namespace BestPartIsNoPart
         {
             if (_cloneAnims == null || _cloneAnimStates == null) return;
 
+            // IMPORTANT: Check deployState BEFORE reading _primaryAnimState.normalizedTime!
+            // When EXTENDING finishes, ModuleDeployablePart.updateFSM() calls anim.Stop(animationName)
+            // which in Unity legacy Animation resets normalizedTime back to 0f while leaving Slot 0 open.
+            // Reading normalizedTime on EXTENDED would snap every clone straight back to folded (0f).
             float normTime;
-            if (_primaryAnimState != null)
+            switch (state)
             {
-                normTime = Mathf.Clamp01(_primaryAnimState.normalizedTime);
-            }
-            else if (state == ModuleDeployablePart.DeployState.EXTENDED)
-            {
-                normTime = 1f;
-            }
-            else if (state == ModuleDeployablePart.DeployState.RETRACTED)
-            {
-                normTime = 0f;
-            }
-            else
-            {
-                normTime = Mathf.Clamp01(_deployPart.storedAnimationTime);
+                case ModuleDeployablePart.DeployState.EXTENDED:
+                    normTime = 1f;
+                    break;
+                case ModuleDeployablePart.DeployState.RETRACTED:
+                case ModuleDeployablePart.DeployState.BROKEN:
+                    normTime = 0f;
+                    break;
+                case ModuleDeployablePart.DeployState.EXTENDING:
+                    if (_primaryAnimState != null)
+                    {
+                        float raw = _primaryAnimState.normalizedTime;
+                        bool primaryStopped = _primaryAnim == null || !_primaryAnim.isPlaying;
+                        // Guard against Unity's WrapMode.Once resetting normalizedTime to 0 on the final frame before updateFSM()
+                        if (raw <= 0.0001f && _lastAnimTime > 0.5f && primaryStopped)
+                            normTime = 1f;
+                        else
+                            normTime = Mathf.Clamp01(raw);
+                    }
+                    else
+                    {
+                        normTime = Mathf.Clamp01(_deployPart.storedAnimationTime);
+                    }
+                    break;
+                case ModuleDeployablePart.DeployState.RETRACTING:
+                    if (_primaryAnimState != null)
+                    {
+                        float raw = _primaryAnimState.normalizedTime;
+                        bool primaryStopped = _primaryAnim == null || !_primaryAnim.isPlaying;
+                        if (raw >= 0.9999f && _lastAnimTime < 0.5f && primaryStopped)
+                            normTime = 0f;
+                        else
+                            normTime = Mathf.Clamp01(raw);
+                    }
+                    else
+                    {
+                        normTime = Mathf.Clamp01(_deployPart.storedAnimationTime);
+                    }
+                    break;
+                default:
+                    normTime = 0f;
+                    break;
             }
 
             if (!force && Mathf.Abs(normTime - _lastAnimTime) <= 0.001f) return;
@@ -566,11 +598,17 @@ namespace BestPartIsNoPart
                 AnimationState cs = _cloneAnimStates[i];
                 if (ca == null || cs == null) continue;
 
+                // Use ClampForever so normalizedTime = 1f never wraps back to 0f,
+                // and force AlwaysAnimate during Sample() so off-screen clones still update their pose.
+                cs.wrapMode = WrapMode.ClampForever;
                 cs.enabled = true;
                 cs.weight = 1f;
                 cs.speed = 0f;
                 cs.normalizedTime = normTime;
+                AnimationCullingType prevCull = ca.cullingType;
+                ca.cullingType = AnimationCullingType.AlwaysAnimate;
                 ca.Sample();
+                ca.cullingType = prevCull;
                 if (!keepEnabled)
                     cs.enabled = false;
             }
@@ -1328,10 +1366,11 @@ namespace BestPartIsNoPart
                     if (ca != null)
                     {
                         ca.playAutomatically = false;
+                        ca.Stop();
                         AnimationState cs = ca[animName];
                         if (cs != null)
                         {
-                            if (_primaryAnimState != null) cs.wrapMode = _primaryAnimState.wrapMode;
+                            cs.wrapMode = WrapMode.ClampForever;
                             cs.weight = 1f;
                             cs.speed = 0f;
                             _cloneAnims[i] = ca;

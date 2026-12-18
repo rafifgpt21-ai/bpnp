@@ -1186,6 +1186,7 @@ namespace BestPartIsNoPart
         {
             public ModuleActiveRadiator Rad;
             public double MaxEnergyTransfer;
+            public double[] InputRates;
             public float ShConvectiveArea;
             public Keyframe[] ShTempCurveKeys;
             public bool IsSystemHeat;
@@ -1288,10 +1289,18 @@ namespace BestPartIsNoPart
                     if (SoftInterop.ShRadTempCurve != null && SoftInterop.ShRadTempCurve.GetValue(rad) is FloatCurve fc && fc.Curve != null)
                         keys = fc.Curve.keys;
                 }
+                double[] radInRates = Array.Empty<double>();
+                if (rad.resHandler != null && rad.resHandler.inputResources != null && rad.resHandler.inputResources.Count > 0)
+                {
+                    radInRates = new double[rad.resHandler.inputResources.Count];
+                    for (int r = 0; r < radInRates.Length; r++)
+                        radInRates[r] = rad.resHandler.inputResources[r].rate;
+                }
                 _radiators[i] = new RadiatorBase
                 {
                     Rad = rad,
                     MaxEnergyTransfer = rad.maxEnergyTransfer,
+                    InputRates = radInRates,
                     ShConvectiveArea = conv,
                     ShTempCurveKeys = keys,
                     IsSystemHeat = isSh
@@ -1404,14 +1413,23 @@ namespace BestPartIsNoPart
             }
             for (int i = 0; i < _radiators.Length; i++)
             {
-                if (_radiators[i].Rad != null)
+                ModuleActiveRadiator rad = _radiators[i].Rad;
+                if (rad != null)
                 {
-                    _radiators[i].MaxEnergyTransfer = _radiators[i].Rad.maxEnergyTransfer;
+                    _radiators[i].MaxEnergyTransfer = rad.maxEnergyTransfer;
+                    if (rad.resHandler != null && rad.resHandler.inputResources != null)
+                    {
+                        int c = rad.resHandler.inputResources.Count;
+                        double[] radInRates = c > 0 ? new double[c] : Array.Empty<double>();
+                        for (int r = 0; r < c; r++)
+                            radInRates[r] = rad.resHandler.inputResources[r].rate;
+                        _radiators[i].InputRates = radInRates;
+                    }
                     if (_radiators[i].IsSystemHeat)
                     {
                         if (SoftInterop.ShRadConvectiveArea != null)
-                            _radiators[i].ShConvectiveArea = (float)SoftInterop.ShRadConvectiveArea.GetValue(_radiators[i].Rad);
-                        if (SoftInterop.ShRadTempCurve != null && SoftInterop.ShRadTempCurve.GetValue(_radiators[i].Rad) is FloatCurve fc && fc.Curve != null)
+                            _radiators[i].ShConvectiveArea = (float)SoftInterop.ShRadConvectiveArea.GetValue(rad);
+                        if (SoftInterop.ShRadTempCurve != null && SoftInterop.ShRadTempCurve.GetValue(rad) is FloatCurve fc && fc.Curve != null)
                             _radiators[i].ShTempCurveKeys = fc.Curve.keys;
                     }
                 }
@@ -1481,6 +1499,12 @@ namespace BestPartIsNoPart
                 RadiatorBase rb = _radiators[i];
                 if (rb.Rad == null) continue;
                 rb.Rad.maxEnergyTransfer = rb.MaxEnergyTransfer * n;
+                if (rb.Rad.resHandler != null && rb.Rad.resHandler.inputResources != null && rb.InputRates != null)
+                {
+                    int c = Mathf.Min(rb.InputRates.Length, rb.Rad.resHandler.inputResources.Count);
+                    for (int r = 0; r < c; r++)
+                        rb.Rad.resHandler.inputResources[r].rate = rb.InputRates[r] * n;
+                }
                 if (rb.IsSystemHeat)
                 {
                     if (SoftInterop.ShRadConvectiveArea != null)
