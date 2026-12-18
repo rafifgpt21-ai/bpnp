@@ -5,7 +5,7 @@
 ### *"The best part is no part."* — Slash your KSP 1.12.5 part count by 50–85% without sacrificing a single nozzle, tank, RCS thruster, or spotlight.
 
 [![KSP Version](https://img.shields.io/badge/KSP-1.12.5-1E90FF?style=for-the-badge)](https://www.kerbalspaceprogram.com/)
-[![Release](https://img.shields.io/badge/Version-2.0.3-00C853?style=for-the-badge)](https://github.com/rafifgpt21-ai/bpnp/releases)
+[![Release](https://img.shields.io/badge/Version-2.0.4-00C853?style=for-the-badge)](https://github.com/rafifgpt21-ai/bpnp/releases)
 [![Flight Overhead](https://img.shields.io/badge/Flight_CPU-0.000_ms_Passive-00B8D4?style=for-the-badge)](#performance-engineering)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](LICENSE)
 
@@ -146,6 +146,10 @@ BestPartIsNoPart has **zero hard dependencies on optional mods** (all third-part
 ---
 
 ## Changelog
+
+### v2.0.4
+* **Fixed** missing `ModuleBPNPEngineCluster` on stack engines using non-standard top stack node names (such as all **RocketMotorMenagerie** `rmm_*` engines using `node_stack_top00` / `node_stack_top01` / `node_stack_top1875` / `node_stack_top25`, and **Benjee10_sharedAssets** `benjee10_AJ10_v2` using `NODE { name = topNode }`). Added wildcard `@NODE[top*]`, `node_stack_top00` / `node_stack_top01`, and `#attachRules[1*]` + `Engine`/`Propulsion` category fallback rules in `BestPartIsNoPart_EngineCluster.cfg`.
+* **Fixed** invalid ModuleManager `:HAS[]` negation syntax (`!#node_stack_top[*]` and `!@NODE[top]`, which MM silently evaluates as always-true) in `BestPartIsNoPart_SymmetryMerge.cfg` rule 2, replacing them with valid `~attachRules[1*]`, `~node_stack_top*[*]`, and `!NODE[top*]` plus `!MODULE[ProceduralPart]` so stack engines, stack SRBs, `proceduralTankSRB`, and launchpad TSM parts no longer falsely receive `ModuleBPNPSymmetryMerge`.
 
 ### v2.0.3
 * **Added** Auto-Lock on welded assemblies (`ModuleBPNPWeld`): cleanly hides `ModuleB9PartSwitch`, `ModulePartVariants`, and `TweakScale` PAW controls while welded (with a `Variants / Scale: Locked (Unweld to edit)` indicator) and restores every original control losslessly on `Unweld Assembly`.
