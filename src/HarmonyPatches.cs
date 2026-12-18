@@ -133,6 +133,45 @@ namespace BestPartIsNoPart
                     harmony.Patch(SoftInterop.WfInitialize, postfix: wfPostfix);
                 }
 
+                // 6. ModuleDeployablePart Extend/Retract/breakPanels + SolarPanel.CalculateTrackingLOS (Phase 2 Deployable Arrays)
+                MethodInfo depExtend = AccessTools.Method(typeof(ModuleDeployablePart), nameof(ModuleDeployablePart.Extend), Type.EmptyTypes);
+                if (depExtend != null)
+                    harmony.Patch(depExtend, postfix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(DeployablePart_State_Postfix)));
+
+                MethodInfo depRetract = AccessTools.Method(typeof(ModuleDeployablePart), nameof(ModuleDeployablePart.Retract), Type.EmptyTypes);
+                if (depRetract != null)
+                    harmony.Patch(depRetract, postfix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(DeployablePart_State_Postfix)));
+
+                MethodInfo depBreak = AccessTools.Method(typeof(ModuleDeployablePart), nameof(ModuleDeployablePart.breakPanels), Type.EmptyTypes);
+                if (depBreak != null)
+                    harmony.Patch(depBreak, postfix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(DeployablePart_State_Postfix)));
+
+                MethodInfo solarLos = AccessTools.Method(
+                    typeof(ModuleDeployableSolarPanel),
+                    nameof(ModuleDeployableSolarPanel.CalculateTrackingLOS),
+                    new[] { typeof(Vector3), typeof(string).MakeByRefType() });
+                if (solarLos != null)
+                    harmony.Patch(solarLos, postfix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(SolarPanel_CalculateTrackingLOS_Postfix)));
+
+                // 7. Kerbal IVA portrait camera throttling & pause-when-hidden (Phase 4A)
+                if (SoftInterop.KerbalAvatarUpdate != null)
+                    harmony.Patch(SoftInterop.KerbalAvatarUpdate, prefix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(Kerbal_PortraitRender_Prefix)));
+                if (SoftInterop.KerbalSeatCamUpdate != null)
+                    harmony.Patch(SoftInterop.KerbalSeatCamUpdate, prefix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(Kerbal_PortraitRender_Prefix)));
+
+                // 8. PAW read-only label / thermal / aero display refresh throttling (Phase 4B)
+                MethodInfo pawLabelUpdate = AccessTools.Method(typeof(UIPartActionLabel), nameof(UIPartActionLabel.UpdateItem), Type.EmptyTypes);
+                if (pawLabelUpdate != null)
+                    harmony.Patch(pawLabelUpdate, prefix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(PawLabel_UpdateItem_Prefix)));
+
+                MethodInfo pawThermalUpdate = AccessTools.Method(typeof(UIPartActionThermalDisplay), nameof(UIPartActionThermalDisplay.UpdateItem), Type.EmptyTypes);
+                if (pawThermalUpdate != null)
+                    harmony.Patch(pawThermalUpdate, prefix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(PawReadOnlyDisplay_UpdateItem_Prefix)));
+
+                MethodInfo pawAeroUpdate = AccessTools.Method(typeof(UIPartActionAeroDisplay), nameof(UIPartActionAeroDisplay.UpdateItem), Type.EmptyTypes);
+                if (pawAeroUpdate != null)
+                    harmony.Patch(pawAeroUpdate, prefix: new HarmonyMethod(typeof(BPNPHarmonyBootstrap), nameof(PawReadOnlyDisplay_UpdateItem_Prefix)));
+
                 Debug.Log("[BestPartIsNoPart] Harmony interop patches initialized successfully.");
             }
             catch (Exception ex)
@@ -382,6 +421,42 @@ namespace BestPartIsNoPart
                 // Never block stock ignition on unexpected error
             }
             return true;
+        }
+
+        private static void DeployablePart_State_Postfix(ModuleDeployablePart __instance)
+        {
+            if (!DeployableArrayRegistry.HasActiveArrays || __instance == null) return;
+            if (DeployableArrayRegistry.TryGet(__instance.GetInstanceID(), out ModuleBPNPDeployableArray arr))
+                arr.OnDeployStateTriggered();
+        }
+
+        private static void SolarPanel_CalculateTrackingLOS_Postfix(
+            ModuleDeployableSolarPanel __instance,
+            ref bool __result,
+            ref string blocker)
+        {
+            if (!DeployableArrayRegistry.HasActiveSolarArrays || __instance == null) return;
+            if (DeployableArrayRegistry.TryGet(__instance.GetInstanceID(), out ModuleBPNPDeployableArray arr))
+                arr.ApplyMultiPointLosOverride(ref __result, ref blocker);
+        }
+
+        private static bool Kerbal_PortraitRender_Prefix(Kerbal __instance)
+        {
+            if (!BPNPPerfGuardState.PortraitThrottleEnabled) return true;
+            return BPNPPerfGuardState.ShouldAllowPortraitRender(__instance);
+        }
+
+        private static bool PawLabel_UpdateItem_Prefix(UIPartActionLabel __instance)
+        {
+            if (!BPNPPerfGuardState.PawLabelThrottleEnabled) return true;
+            bool hasText = __instance != null && __instance.labelText != null && !string.IsNullOrEmpty(__instance.labelText.text);
+            return BPNPPerfGuardState.ShouldAllowPawLabelUpdate(hasText);
+        }
+
+        private static bool PawReadOnlyDisplay_UpdateItem_Prefix()
+        {
+            if (!BPNPPerfGuardState.PawLabelThrottleEnabled) return true;
+            return BPNPPerfGuardState.ShouldAllowPawLabelUpdate(hasExistingText: true);
         }
     }
 }

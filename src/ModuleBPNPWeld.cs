@@ -92,6 +92,11 @@ namespace BestPartIsNoPart
         [UI_Toggle(disabledText = "Off", enabledText = "On", scene = UI_Scene.Editor, affectSymCounterparts = UI_Scene.None)]
         public bool optimizeColliders = true;
 
+        [KSPField(isPersistant = true, guiActive = false, guiActiveEditor = false, guiName = "Bake Meshes (Flight)",
+            groupName = GroupId, groupDisplayName = GroupTitle, groupStartCollapsed = false)]
+        [UI_Toggle(disabledText = "Off", enabledText = "On", scene = UI_Scene.Editor, affectSymCounterparts = UI_Scene.None)]
+        public bool bakeStaticMeshes = true;
+
         [KSPField(isPersistant = false, guiActive = false, guiActiveEditor = false, guiName = "Welded Assembly",
             groupName = GroupId, groupDisplayName = GroupTitle, groupStartCollapsed = false)]
         public string weldStatusDisplay = string.Empty;
@@ -133,6 +138,7 @@ namespace BestPartIsNoPart
         private Vector3 _baseCoMOffset;
         private bool _baseCoMCaptured;
         private bool _started;
+        private BPNPStaticMeshBaker.BakeHandle _bakeHandle;
 
         public bool IsWelded => isWelded && _weldedParts.Count > 0;
         public int WeldedPartCount => weldedPartCount;
@@ -356,6 +362,11 @@ namespace BestPartIsNoPart
                 ReapplyAllWeldedVisualDiffs();
                 part.CoMOffset = weldedCoMOffset;
                 ApplyWeldedVariantLock(true);
+
+                // Phase 1: Flight-only static mesh baking (1-shot, zero VAB complexity, 100% Deferred-compatible)
+                if (HighLogic.LoadedSceneIsFlight && bakeStaticMeshes && weldedPartCount >= 3)
+                    TryBakeStaticMeshesInFlight();
+
                 BPNPTransformUtils.RefreshPartHighlighters(part);
                 if (HighLogic.LoadedSceneIsEditor)
                     ClusterAdapterState.NotifyTweakScaleMassCost(part);
@@ -366,6 +377,11 @@ namespace BestPartIsNoPart
 
         private void OnDestroy()
         {
+            if (_bakeHandle != null)
+            {
+                _bakeHandle.RestoreAndDispose(destroyGameObjects: false);
+                _bakeHandle = null;
+            }
             if (_pawEventHooked)
             {
                 GameEvents.onPartActionUIShown.Remove(OnPawShown);
@@ -380,6 +396,7 @@ namespace BestPartIsNoPart
             {
                 copy._baseCoMOffset = _baseCoMOffset;
                 copy._baseCoMCaptured = _baseCoMCaptured;
+                copy.bakeStaticMeshes = bakeStaticMeshes;
                 copy._weldedParts.Clear();
                 for (int i = 0; i < _weldedParts.Count; i++)
                 {
@@ -499,21 +516,60 @@ namespace BestPartIsNoPart
         {
             RestoreProtectedWeldedResources();
             if (!_started || !IsWelded) return;
+            bool wasBaked = _bakeHandle != null && _bakeHandle.IsBaked;
+            if (wasBaked) ClearBakedMeshes();
             RepositionWeldedSlots();
+            if (wasBaked && HighLogic.LoadedSceneIsFlight && bakeStaticMeshes && weldedPartCount >= 3)
+            {
+                TryBakeStaticMeshesInFlight();
+                BPNPTransformUtils.RefreshPartHighlighters(part);
+            }
         }
 
         public void OnAfterB9SubtypeChanged()
         {
             RestoreProtectedWeldedResources();
             if (!IsWelded) return;
+            bool wasBaked = _bakeHandle != null && _bakeHandle.IsBaked;
+            if (wasBaked) ClearBakedMeshes();
             if (_started) ReapplyAllWeldedVisualDiffs();
             ApplyWeldedVariantLock(true);
+            if (wasBaked && HighLogic.LoadedSceneIsFlight && bakeStaticMeshes && weldedPartCount >= 3)
+            {
+                TryBakeStaticMeshesInFlight();
+                BPNPTransformUtils.RefreshPartHighlighters(part);
+            }
         }
 
         public void OnAfterPartVariantRefreshed()
         {
             if (!_started || !IsWelded) return;
+            bool wasBaked = _bakeHandle != null && _bakeHandle.IsBaked;
+            if (wasBaked) ClearBakedMeshes();
             ReapplyAllWeldedVisualDiffs();
+            if (wasBaked && HighLogic.LoadedSceneIsFlight && bakeStaticMeshes && weldedPartCount >= 3)
+            {
+                TryBakeStaticMeshesInFlight();
+                BPNPTransformUtils.RefreshPartHighlighters(part);
+            }
+        }
+
+        private void TryBakeStaticMeshesInFlight()
+        {
+            if (!HighLogic.LoadedSceneIsFlight || part == null || !IsWelded) return;
+            ClearBakedMeshes();
+            Transform modelRoot = ClusterGeometryBuilder.FindModelRoot(part);
+            if (modelRoot == null) return;
+            _bakeHandle = BPNPStaticMeshBaker.BakeWeldedMeshes(part, modelRoot);
+        }
+
+        private void ClearBakedMeshes()
+        {
+            if (_bakeHandle != null)
+            {
+                _bakeHandle.RestoreAndDispose(destroyGameObjects: true);
+                _bakeHandle = null;
+            }
         }
 
         public void OnAfterWaterfallInitialized() { }
@@ -1189,6 +1245,20 @@ namespace BestPartIsNoPart
             {
                 colFld.uiControlEditor.onFieldChanged = (f, old) => ApplyWeldColliderLod();
             }
+
+            BaseField bakeFld = Fields[nameof(bakeStaticMeshes)];
+            if (bakeFld?.uiControlEditor != null)
+            {
+                bakeFld.uiControlEditor.onFieldChanged = (f, old) =>
+                {
+                    if (part?.symmetryCounterparts == null) return;
+                    for (int i = 0; i < part.symmetryCounterparts.Count; i++)
+                    {
+                        var other = part.symmetryCounterparts[i]?.FindModuleImplementing<ModuleBPNPWeld>();
+                        if (other != null) other.bakeStaticMeshes = bakeStaticMeshes;
+                    }
+                };
+            }
         }
 
         private void OnPawShown(UIPartActionWindow window, Part targetPart)
@@ -1311,7 +1381,12 @@ namespace BestPartIsNoPart
         private void UpdatePawVisibility(bool refreshWindow)
         {
             bool active = IsWelded;
-            weldStatusDisplay = active ? $"{weldedPartCount} parts (-{weldedPartCount - 1})" : string.Empty;
+            if (!active)
+                weldStatusDisplay = string.Empty;
+            else if (HighLogic.LoadedSceneIsFlight && _bakeHandle != null && _bakeHandle.IsBaked)
+                weldStatusDisplay = $"{weldedPartCount} parts (-{weldedPartCount - 1}) | {_bakeHandle.SourceRendererCount}->{_bakeHandle.BakedDrawCallCount} draws";
+            else
+                weldStatusDisplay = $"{weldedPartCount} parts (-{weldedPartCount - 1})";
 
             BaseField stFld = Fields[nameof(weldStatusDisplay)];
             if (stFld != null) { stFld.guiActive = active; stFld.guiActiveEditor = active; }
@@ -1326,6 +1401,9 @@ namespace BestPartIsNoPart
 
             BaseField colFld = Fields[nameof(optimizeColliders)];
             if (colFld != null) colFld.guiActiveEditor = active && _weldedParts.Count > 10;
+
+            BaseField bakeFld = Fields[nameof(bakeStaticMeshes)];
+            if (bakeFld != null) bakeFld.guiActiveEditor = active && weldedPartCount >= 3;
 
             BaseEvent unwEvt = Events[nameof(UnweldEvent)];
             if (unwEvt != null)

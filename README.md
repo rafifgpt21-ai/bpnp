@@ -5,7 +5,7 @@
 ### *"The best part is no part."* — Slash your KSP 1.12.5 part count by 50–85% without sacrificing a single nozzle, tank, RCS thruster, or spotlight.
 
 [![KSP Version](https://img.shields.io/badge/KSP-1.12.5-1E90FF?style=for-the-badge)](https://www.kerbalspaceprogram.com/)
-[![Release](https://img.shields.io/badge/Version-2.0.4-00C853?style=for-the-badge)](https://github.com/rafifgpt21-ai/bpnp/releases)
+[![Release](https://img.shields.io/badge/Version-2.3.0-00C853?style=for-the-badge)](https://github.com/rafifgpt21-ai/bpnp/releases)
 [![Flight Overhead](https://img.shields.io/badge/Flight_CPU-0.000_ms_Passive-00B8D4?style=for-the-badge)](#performance-engineering)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](LICENSE)
 
@@ -146,6 +146,20 @@ BestPartIsNoPart has **zero hard dependencies on optional mods** (all third-part
 ---
 
 ## Changelog
+
+### v2.3.0 — Deferred-Compatible Performance Expansion
+* **Added (Phase 1) Flight Static Mesh Baking (`BPNPStaticMeshBaker` inside `ModuleBPNPWeld`):**
+  * Automatically combines static, readable, triangle-topology `MeshRenderer`s sharing the same `(Material, ShadowCastingMode, receiveShadows, layer)` into chunked `UInt16` meshes (≤ 60,000 vertices) once during Flight `OnStartFinished` (default enabled for welds with ≥ 3 parts; toggleable via `Bake Meshes (Flight)` in VAB/SPH PAW).
+  * Calls `UploadMeshData(true)` to free CPU-side mesh RAM, cuts both **G-Buffer** and **Shadow Cascade** draw calls under **Blackrack's `Deferred`**, leaves VAB/SPH renderers untouched for instant lossless `Unweld Assembly`, skips non-readable/animated/mirrored/`ModuleColorChanger` meshes, and destroys all runtime `Mesh` objects in `OnDestroy()` (0 B VRAM leak).
+* **Added (Phase 2) Deployable Solar Panel & Radiator Array (`ModuleBPNPDeployableArray` + `BestPartIsNoPart_DeployableArray.cfg`):**
+  * Consolidates **2×–8×** identical solar panels or deployable radiators into 1 part in **Linear Line** (with optional **Mirrored Pair** up to 16 panels total) or **Radial Ring** layouts with auto-estimated spacing, parent-axis fitting, auto-centered CoM, `TweakScale` offset compensation, collider LOD, and full-assembly highlighter refresh.
+  * Synchronizes deploy/retract `Animation` states (only while animating), mirrors `panelRotationTransform` for same-orientation clones, runs exact per-slot yaw tracking for Radial Ring / Mirrored Pair clones (preserving radiator `TrackingAlignmentOffset`), and syncs `breakPanels()` across clones.
+  * Performs throttled **2 Hz (0.5 s)** multi-point sun occlusion sampling with Slot-0 occlusion override (`CalculateTrackingLOS` postfix) for stock solar panels, soft-reflection scaling for `KopernicusSolarPanel` (with save-safe base rate persistence), and `ModuleActiveRadiator` / `SystemHeat` (`convectiveArea`, `temperatureCurve`, `volume`) scaling via `BPNPPassiveScaler` (with TweakScale/B9 recapture). Auto-sleeps (`enabled = false`, `0.000 ms`) whenever single, retracted, broken, or static non-solar.
+* **Added (Phase 3 & 4) Stock Difficulty Settings & Deferred-Safe CPU/GC Optimizers (`BPNPPerformanceSettings`, `BPNPBackgroundSleepAddon`, `BPNPPerfGuardAddon`):**
+  * **KSP Stock Settings panel** (`Difficulty Options → BestPartIsNoPart`) — independently toggle & tune every runtime optimizer with zero extra toolbar icons.
+  * **Background Stationary Base Physics Sleep:** Uses KSP's native per-vessel `VesselRanges` + `GoOnRails()`/`GoOffRails()` to pack motionless `LANDED` / `PRELAUNCH` background vessels (≥ 30 parts, ≥ 3 s still) beyond `120 m` (waking at `90 m`, vessel switch, collision, save, or scene change). Checked at 2 Hz, zero-GC steady state, safe in atmospheres (`Vessel.CheckKill` skips `LandedOrSplashed`).
+  * **IVA Portrait Camera Rate Limiter & Pause-When-Hidden:** Caps `Kerbal.kerbalAvatarUpdate` / `kerbalSeatCamUpdate` (default 4 FPS, vs stock ~7–10 FPS; never exceeds stock rate) and skips rendering in Map View, HUD-hidden (`F2`), or IVA mode, refreshing immediately when visible again.
+  * **PAW Read-Only Label String-GC Throttler:** Throttles `UIPartActionLabel`, `UIPartActionThermalDisplay`, and `UIPartActionAeroDisplay` updates to `15 Hz` (configurable 5–30 Hz) to cut Gen-0 `string.Format` GC spikes while keeping sliders, toggles, and buttons at full framerate.
 
 ### v2.0.4
 * **Fixed** missing `ModuleBPNPEngineCluster` on stack engines using non-standard top stack node names (such as all **RocketMotorMenagerie** `rmm_*` engines using `node_stack_top00` / `node_stack_top01` / `node_stack_top1875` / `node_stack_top25`, and **Benjee10_sharedAssets** `benjee10_AJ10_v2` using `NODE { name = topNode }`). Added wildcard `@NODE[top*]`, `node_stack_top00` / `node_stack_top01`, and `#attachRules[1*]` + `Engine`/`Propulsion` category fallback rules in `BestPartIsNoPart_EngineCluster.cfg`.

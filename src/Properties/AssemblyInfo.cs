@@ -7,6 +7,6 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyProduct("BestPartIsNoPart")]
 [assembly: ComVisible(false)]
 
-[assembly: AssemblyVersion("2.0.4.0")]
-[assembly: AssemblyFileVersion("2.0.4.0")]
-[assembly: KSPAssembly("BestPartIsNoPart", 2, 0, 4)]
+[assembly: AssemblyVersion("2.3.0.0")]
+[assembly: AssemblyFileVersion("2.3.0.0")]
+[assembly: KSPAssembly("BestPartIsNoPart", 2, 3, 0)]

@@ -1405,12 +1405,26 @@ namespace BestPartIsNoPart
             for (int i = 0; i < _radiators.Length; i++)
             {
                 if (_radiators[i].Rad != null)
+                {
                     _radiators[i].MaxEnergyTransfer = _radiators[i].Rad.maxEnergyTransfer;
+                    if (_radiators[i].IsSystemHeat)
+                    {
+                        if (SoftInterop.ShRadConvectiveArea != null)
+                            _radiators[i].ShConvectiveArea = (float)SoftInterop.ShRadConvectiveArea.GetValue(_radiators[i].Rad);
+                        if (SoftInterop.ShRadTempCurve != null && SoftInterop.ShRadTempCurve.GetValue(_radiators[i].Rad) is FloatCurve fc && fc.Curve != null)
+                            _radiators[i].ShTempCurveKeys = fc.Curve.keys;
+                    }
+                }
             }
             for (int i = 0; i < _lights.Length; i++)
             {
                 if (_lights[i].Light != null)
                     _lights[i].BaseResourceAmount = _lights[i].Light.resourceAmount;
+            }
+            for (int i = 0; i < _sysHeatVols.Length; i++)
+            {
+                if (_sysHeatVols[i].Mod != null && SoftInterop.ShVolume != null)
+                    _sysHeatVols[i].BaseVolume = (float)SoftInterop.ShVolume.GetValue(_sysHeatVols[i].Mod);
             }
 
             return true;

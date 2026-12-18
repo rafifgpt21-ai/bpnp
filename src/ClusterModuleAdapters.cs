@@ -94,6 +94,20 @@ namespace BestPartIsNoPart
         public static FieldInfo PartHighlightRenderer;
         public static MethodInfo PartCreateRendererLists;
 
+        // Deployable parts & KopernicusSolarPanel
+        public static FieldInfo DeployableAnim;
+        public static FieldInfo SolarOrigEffMult;
+        public static FieldInfo SolarPlanetLayerMask;
+        public static FieldInfo SolarDefaultLayerMask;
+        public static Type KopernicusSolarPanelType;
+        public static FieldInfo KspSolarNominalRate;
+        public static FieldInfo KspSolarTrackedSun;
+        public static MethodInfo KspSolarDisableScenario;
+
+        // Kerbal portrait camera
+        public static MethodInfo KerbalAvatarUpdate;
+        public static MethodInfo KerbalSeatCamUpdate;
+
         public static void EnsureInitialized()
         {
             if (_initialized) return;
@@ -234,6 +248,24 @@ namespace BestPartIsNoPart
             PartRendererListsCreated = typeof(Part).GetField("rendererlistscreated", any);
             PartHighlightRenderer = typeof(Part).GetField("highlightRenderer", any);
             PartCreateRendererLists = typeof(Part).GetMethod("CreateRendererLists", any);
+
+            // Deployable parts & KopernicusSolarPanel
+            DeployableAnim = typeof(ModuleDeployablePart).GetField("anim", any);
+            SolarOrigEffMult = typeof(ModuleDeployableSolarPanel).GetField("originalEfficiencyMultiplier", any);
+            SolarPlanetLayerMask = typeof(ModuleDeployableSolarPanel).GetField("planetLayerMask", any);
+            SolarDefaultLayerMask = typeof(ModuleDeployableSolarPanel).GetField("defaultLayerMask", any);
+
+            KopernicusSolarPanelType = AccessTools.TypeByName("Kopernicus.Components.KopernicusSolarPanel");
+            if (KopernicusSolarPanelType != null)
+            {
+                KspSolarNominalRate = KopernicusSolarPanelType.GetField("nominalRate", any);
+                KspSolarTrackedSun = KopernicusSolarPanelType.GetField("trackedSun", any);
+                KspSolarDisableScenario = KopernicusSolarPanelType.GetMethod("DisableScenario", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            }
+
+            // Kerbal portrait camera
+            KerbalAvatarUpdate = typeof(Kerbal).GetMethod("kerbalAvatarUpdate", any);
+            KerbalSeatCamUpdate = typeof(Kerbal).GetMethod("kerbalSeatCamUpdate", any, null, new[] { typeof(Camera) }, null);
         }
     }
 
